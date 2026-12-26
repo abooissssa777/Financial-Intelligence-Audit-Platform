@@ -64,7 +64,8 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
   ].filter((x) => !!x)
   const signOut = async () => {
     await api('POST', '/auth/logout').catch(() => null)
-    queryClient.clear()
+    // Everything of this user goes; what kind of installation this is stays, or the sign-in page waits for it for ever
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'health' })
     queryClient.setQueryData(['me'], null)
     navigate('/')
   }
