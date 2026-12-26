@@ -8,6 +8,7 @@ import { useI18n } from './i18n'
 import { Accounts } from './pages/Accounts'
 import { Admin } from './pages/Admin'
 import { AuditLog } from './pages/AuditLog'
+import { DesktopStart } from './pages/Desktop'
 import { ImportDetail } from './pages/ImportDetail'
 import { Imports } from './pages/Imports'
 import { Login, Password } from './pages/Login'
@@ -23,18 +24,28 @@ export default function App() {
     staleTime: Infinity,
     queryFn: () => api<Me>('GET', '/auth/me').catch((e) => { if (e instanceof ApiError && e.status === 401) return null; throw e }),
   })
-  const health = useQuery({ queryKey: ['health'], staleTime: Infinity, queryFn: () => api<{ environment: string }>('GET', '/health') })
+  const health = useQuery({ queryKey: ['health'], staleTime: Infinity, queryFn: () => api<{ environment: string; desktop: boolean }>('GET', '/health') })
   return (
     <>
       {health.data?.environment === 'demo' && <p className="bg-warn px-4 py-1.5 text-center text-sm font-medium text-white">{t('demo')}</p>}
       {me.data === undefined
         ? <div className="p-10 text-center">{me.error ? <ErrorNotice error={me.error} retry={() => me.refetch()} /> : t('loading')}</div>
-        : me.data === null ? <Login /> : me.data.must_change_password ? <Password first /> : <Shell me={me.data} />}
+        : me.data === null ? <SignIn desktop={health.error ? false : health.data?.desktop} /> : me.data.must_change_password ? <Password first /> : <Shell me={me.data} desktop={health.data?.desktop} />}
     </>
   )
 }
 
-function Shell({ me }: { me: Me }) {
+function SignIn({ desktop }: { desktop: boolean | undefined }) {
+  const { t } = useI18n()
+  const [recover, setRecover] = useState(false)
+  const status = useQuery({ queryKey: ['desktop'], enabled: !!desktop, staleTime: Infinity, queryFn: () => api<{ needs_setup: boolean }>('GET', '/desktop/status') })
+  if (!desktop) return desktop === undefined ? <div className="p-10 text-center">{t('loading')}</div> : <Login />
+  if (!status.data) return <div className="p-10 text-center">{status.error ? <ErrorNotice error={status.error} retry={() => status.refetch()} /> : t('loading')}</div>
+  if (status.data.needs_setup) return <DesktopStart />
+  return recover ? <DesktopStart recover back={() => setRecover(false)} /> : <Login forgot={() => setRecover(true)} />
+}
+
+function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
   const { t, name, lang, setLang, toggleDigits } = useI18n()
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
@@ -97,7 +108,7 @@ function Shell({ me }: { me: Me }) {
       </aside>
       <main className="min-w-0 px-4 py-6 lg:px-8">
         <Routes>
-          <Route path="/password" element={<Password />} />
+          <Route path="/password" element={<Password desktop={desktop} />} />
           {me.is_system_admin && <Route path="/admin" element={<Admin me={me} />} />}
           <Route
             path="*"

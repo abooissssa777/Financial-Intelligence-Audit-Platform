@@ -34,6 +34,15 @@ class PasswordIn(BaseModel):
     new: str
 
 
+def start_session(db: Session, request: Request, response: Response, user: User) -> None:
+    cfg = get_settings()
+    token = open_session(db, user)
+    audit.record(db, request, "auth.login", "user", user.id, user_id=user.id)
+    response.set_cookie(
+        COOKIE, token, max_age=cfg.session_hours * 3600, httponly=True, secure=cfg.cookie_secure, samesite="strict"
+    )
+
+
 @router.post("/login")
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     cfg, now = get_settings(), datetime.now(UTC)
@@ -53,12 +62,8 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         # One answer for every cause, so the form does not reveal which accounts exist
         raise fail(401, "login_failed", minutes=cfg.lockout_minutes)
     user.failed_logins, user.locked_until = 0, None
-    token = open_session(db, user)
-    audit.record(db, request, "auth.login", "user", user.id, user_id=user.id)
+    start_session(db, request, response, user)
     db.commit()
-    response.set_cookie(
-        COOKIE, token, max_age=cfg.session_hours * 3600, httponly=True, secure=cfg.cookie_secure, samesite="strict"
-    )
     return profile(db, user)
 
 

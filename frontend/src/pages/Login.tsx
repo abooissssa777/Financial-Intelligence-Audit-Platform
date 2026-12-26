@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api, type Me, queryClient } from '../api'
 import { useI18n } from '../i18n'
+import { NewRecoveryCode } from './Desktop'
 import { Button, Card, ErrorNotice, Field, Input } from '../ui'
 
 function useForm(send: (f: FormData) => Promise<Me>, done?: () => void) {
@@ -23,7 +24,7 @@ function useForm(send: (f: FormData) => Promise<Me>, done?: () => void) {
   return { error, busy, submit }
 }
 
-export function Login() {
+export function Login({ forgot }: { forgot?: () => void }) {
   const { t, lang, setLang } = useI18n()
   const f = useForm((d) => api<Me>('POST', '/auth/login', { email: d.get('email'), password: d.get('password') }))
   return (
@@ -38,12 +39,15 @@ export function Login() {
           <Button type="submit" look="main" className="w-full" disabled={f.busy}>{t('sign_in')}</Button>
         </form>
       </Card>
-      <Button look="quiet" className="mt-4 self-start" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{t('switch_language')}</Button>
+      <div className="mt-4 flex justify-between">
+        <Button look="quiet" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{t('switch_language')}</Button>
+        {forgot && <Button look="quiet" onClick={forgot}>{t('forgot_password')}</Button>}
+      </div>
     </main>
   )
 }
 
-export function Password({ first }: { first?: boolean }) {
+export function Password({ first, desktop }: { first?: boolean; desktop?: boolean }) {
   const { t } = useI18n()
   const navigate = useNavigate()
   const f = useForm((d) => api<Me>('POST', '/auth/password', { current: d.get('current'), new: d.get('new') }), () => navigate('/'))
@@ -59,6 +63,7 @@ export function Password({ first }: { first?: boolean }) {
           <Button type="submit" look="main" disabled={f.busy}>{t('save')}</Button>
         </form>
       </Card>
+      {desktop && <NewRecoveryCode />}
     </div>
   )
 }

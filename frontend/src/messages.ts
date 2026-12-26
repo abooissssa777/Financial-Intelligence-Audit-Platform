@@ -88,6 +88,15 @@ const ar = {
 
   a_company_create: 'إضافة شركة', a_company_update: 'تعديل إعدادات الشركة', a_membership_set: 'تغيير دور مستخدم', a_fiscal_year_create: 'إضافة سنة مالية', a_period_close: 'إقفال فترة', a_period_reopen: 'إعادة فتح فترة', a_account_create: 'إضافة حساب', a_account_update: 'تعديل حساب', a_account_classify: 'تصنيف حسابات', a_account_create_from_import: 'إضافة حسابات من ملف', a_trial_balance_supersede: 'استبدال ميزان معتمد', a_import_upload: 'رفع ملف', a_import_map: 'مطابقة الأعمدة', a_import_correct: 'تصحيح قيمة', a_import_exclude: 'استبعاد صفوف', a_import_include: 'إعادة صفوف مستبعدة', a_import_submit: 'إرسال للاعتماد', a_import_approve: 'اعتماد وترحيل', a_import_send_back: 'إعادة للتعديل', a_import_cancel: 'إلغاء استيراد', a_import_download: 'تنزيل الملف الأصلي',
 
+  setup_title: 'أهلًا بك، لنجهز البرنامج', setup_intro: 'مرة واحدة فقط. كل ما تدخله يُحفظ على هذا الجهاز ولا يُرسل إلى أي مكان.',
+  setup_company: 'اسم الشركة', setup_company_en: 'اسم الشركة بالإنجليزية (اختياري)', setup_email_hint: 'تدخل به إلى البرنامج فقط، ولن تصلك عليه رسائل.', setup_submit: 'ابدأ',
+  forgot_password: 'نسيت كلمة المرور؟', back_to_sign_in: 'العودة لتسجيل الدخول', continue: 'متابعة',
+  recover_title: 'استعادة الدخول', recover_intro: 'أدخل رمز الاسترداد الذي حفظته، ثم اختر كلمة مرور جديدة.', recover_submit: 'تغيير كلمة المرور والدخول',
+  recovery_title: 'احفظ رمز الاسترداد', recovery_code: 'رمز الاسترداد', recovery_body: 'هذا الرمز يعيدك إلى حسابك إن نسيت كلمة المرور. اكتبه أو صوّره واحفظه خارج هذا الجهاز.',
+  recovery_once: 'لن يظهر هذا الرمز مرة أخرى، ولا يستطيع أحد استعادة حسابك بدونه.', recovery_kept: 'حفظت الرمز في مكان آمن',
+  recovery_new: 'إنشاء رمز جديد', recovery_replace: 'إن ضاع الرمز أو رآه غيرك فأنشئ رمزًا جديدًا. يتوقف الرمز السابق فورًا.',
+  e_already_set_up: 'البرنامج مجهز من قبل. أغلقه وافتحه ثم سجّل الدخول.', e_recovery_failed: 'البريد أو رمز الاسترداد غير صحيح. بعد عدة محاولات خاطئة يتوقف الحساب {minutes} دقيقة.',
+
   e_unknown: 'تعذر إتمام العملية. حاول مرة أخرى.', e_network: 'تعذر الاتصال بالخادم. تحقق من الشبكة ثم أعد المحاولة.', e_not_signed_in: 'انتهت الجلسة. سجّل الدخول من جديد.',
   e_login_failed: 'البريد أو كلمة المرور غير صحيحة. بعد عدة محاولات خاطئة يتوقف الحساب {minutes} دقيقة.', e_forbidden: 'دورك لا يسمح بهذه العملية.', e_not_found: 'العنصر غير موجود.', e_bad_request: 'طلب غير صالح.',
   e_invalid_input: 'تحقق من الحقول: {fields}', e_must_change_password: 'غيّر كلمة المرور أولًا.', e_current_password_wrong: 'كلمة المرور الحالية غير صحيحة.', e_password_unchanged: 'اختر كلمة مرور مختلفة عن الحالية.', e_password_too_short: 'كلمة المرور تحتاج إلى {min} حرفًا على الأقل.',
@@ -166,6 +175,15 @@ const en: Record<Key, string> = {
   i_type_unrecognised: 'Account type “{value}” is not recognised and stays unclassified', i_type_missing: 'Account type is not set', i_account_changes: 'Differs from the current chart in: {fields}', i_parent_not_found: 'Parent account “{value}” does not exist', i_parent_cycle: 'The parent account leads back to this account',
 
   a_company_create: 'Company added', a_company_update: 'Company settings changed', a_membership_set: 'User role changed', a_fiscal_year_create: 'Fiscal year added', a_period_close: 'Period closed', a_period_reopen: 'Period reopened', a_account_create: 'Account added', a_account_update: 'Account changed', a_account_classify: 'Accounts classified', a_account_create_from_import: 'Accounts added from import', a_trial_balance_supersede: 'Approved trial balance replaced', a_import_upload: 'File uploaded', a_import_map: 'Columns mapped', a_import_correct: 'Value corrected', a_import_exclude: 'Rows excluded', a_import_include: 'Rows restored', a_import_submit: 'Submitted for approval', a_import_approve: 'Approved and posted', a_import_send_back: 'Sent back', a_import_cancel: 'Import cancelled', a_import_download: 'Original file downloaded',
+
+  setup_title: 'Welcome. Let’s set up the program', setup_intro: 'Only once. Everything you enter stays on this computer and is not sent anywhere.',
+  setup_company: 'Company name', setup_company_en: 'Company name in English (optional)', setup_email_hint: 'Only used to sign in here. You will not receive messages.', setup_submit: 'Start',
+  forgot_password: 'Forgot your password?', back_to_sign_in: 'Back to sign in', continue: 'Continue',
+  recover_title: 'Recover access', recover_intro: 'Enter the recovery code you saved, then choose a new password.', recover_submit: 'Change password and sign in',
+  recovery_title: 'Save your recovery code', recovery_code: 'Recovery code', recovery_body: 'This code gets you back in if you forget your password. Write it down or photograph it, and keep it away from this computer.',
+  recovery_once: 'This code will not be shown again, and nobody can recover your account without it.', recovery_kept: 'I saved the code somewhere safe',
+  recovery_new: 'Create a new code', recovery_replace: 'If the code is lost or someone saw it, create a new one. The old code stops working at once.',
+  e_already_set_up: 'The program is already set up. Close it, open it again and sign in.', e_recovery_failed: 'The email or recovery code is wrong. After several wrong attempts the account pauses for {minutes} minutes.',
 
   e_unknown: 'That did not work. Try again.', e_network: 'Cannot reach the server. Check the connection and try again.', e_not_signed_in: 'Your session has ended. Sign in again.', e_login_failed: 'The email or password is wrong. After several wrong attempts the account pauses for {minutes} minutes.', e_forbidden: 'Your role does not allow this.', e_not_found: 'That item does not exist.', e_bad_request: 'Invalid request.',
   e_invalid_input: 'Check these fields: {fields}', e_must_change_password: 'Change your password first.', e_current_password_wrong: 'The current password is wrong.', e_password_unchanged: 'Choose a password different from the current one.', e_password_too_short: 'The password needs at least {min} characters.', e_code_taken: 'That code is in use.', e_email_taken: 'That email is already registered.', e_cannot_change_self: 'You cannot change your own account here.', e_name_required: 'Enter a code and at least one name.',

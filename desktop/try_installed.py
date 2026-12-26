@@ -1,0 +1,233 @@
+"""Install the program silently, use it the way a person does, and check it on the way out. Runs on Windows in CI.
+
+python desktop/try_installed.py FinPlatform-Setup.exe
+Figures come from backend/tests/workbooks.py and are fictional. Screenshots go to evidence/."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+from tests.workbooks import chart, trial_balance
+
+EVIDENCE = ROOT / "evidence"
+EMAIL, PASSWORD = "me@example.com", "a long test password"
+CLOSING = "16,414,743.05"
+
+
+def shot(page, name):
+    page.screenshot(path=EVIDENCE / f"{name}.png")
+
+
+def set_up(page) -> str:
+    expect(page.get_by_role("heading", name="أهلًا بك")).to_be_visible(timeout=180_000)
+    shot(page, "1-first-run")
+    page.get_by_label("الاسم الكامل").fill("محمد")
+    page.get_by_label("اسم الشركة", exact=True).fill("شركة النخيل (بيانات تجريبية)")
+    page.locator("[name=email]").fill(EMAIL)
+    page.locator("[name=password]").fill(PASSWORD)
+    page.get_by_role("button", name="ابدأ").click()
+    code = page.get_by_test_id("recovery-code").inner_text()
+    assert re.fullmatch(r"(\w{5}-){3}\w{5}", code)
+    shot(page, "2-recovery-code")
+    page.get_by_label("حفظت الرمز").check()
+    page.get_by_role("button", name="متابعة").click()
+    page.get_by_role("button", name="أرقام 123").click()  # Latin digits, so amounts can be compared
+    return code
+
+
+def import_file(page, kind, name, content):
+    page.get_by_role("link", name="الاستيراد", exact=True).click()
+    page.get_by_role("button", name="استيراد ملف").first.click()
+    page.locator("[name=kind]").select_option(kind)
+    page.locator("[name=file]").set_input_files({"name": name, "mimeType": "application/octet-stream", "buffer": content})
+    page.get_by_role("button", name="رفع الملف").click()
+    apply = page.get_by_role("button", name="تطبيق وفحص البيانات")
+    expect(apply).to_be_visible(timeout=30_000)
+    if kind == "trial_balance":
+        period = page.locator("label", has_text="الميزان كما في نهاية").locator("select")
+        period.select_option(index=12)
+        page.locator("label", has_text="الحركة في الملف تغطي").locator("select").select_option("ytd")
+    apply.click()
+    if kind == "trial_balance":
+        page.get_by_role("button", name=re.compile("استبعاد 6")).click()
+        page.locator("[name=reason]").fill("إجماليات مكررة")
+        page.get_by_role("dialog").get_by_role("button", name=re.compile("استبعاد|حفظ")).click()
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        shot(page, "3-review")
+    page.get_by_role("button", name="إرسال للاعتماد").click()
+    page.get_by_role("button", name="اعتماد وترحيل").click()
+    expect(page.get_by_text("مُرحّل").first).to_be_visible(timeout=30_000)
+
+
+def work(page):
+    page.get_by_role("link", name="السنوات والفترات").click()
+    page.get_by_role("button", name="إضافة سنة").first.click()
+    page.locator("[name=name]").fill("2025")
+    page.locator("[name=start_date]").fill("2025-01-01")
+    page.get_by_role("button", name="حفظ").click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    import_file(page, "chart_of_accounts", "دليل الحسابات.xlsx", chart())
+    import_file(page, "trial_balance", "ميزان المراجعة.xlsx", trial_balance(hierarchy=True))
+    check_books(page)
+    shot(page, "4-trial-balance")
+
+
+def check_books(page):
+    page.get_by_role("link", name="نظرة عامة").click()
+    expect(page.get_by_text(CLOSING).first).to_be_visible(timeout=30_000)
+
+
+# ---- Windows only from here ----
+
+APP = Path(os.environ.get("ProgramFiles", "")) / "FinPlatform" / "FinPlatform.exe"
+
+
+def running(image: str) -> list[int]:
+    out = subprocess.run(["tasklist", "/fi", f"imagename eq {image}", "/fo", "csv", "/nh"], capture_output=True).stdout
+    return [int(m) for m in re.findall(rb'","(\d+)","', out)]
+
+
+def until(what, test, seconds=60):
+    for _ in range(seconds * 4):
+        if test():
+            return
+        time.sleep(0.25)
+    raise AssertionError(f"timed out: {what}")
+
+
+class Window:
+    """The program's own window, driven through WebView2's debugging port."""
+
+    def __init__(self, pw, home: Path):
+        # An Arabic account name puts every profile path outside ASCII
+        env = os.environ | {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333"}
+        for name in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
+            (home / name).mkdir(parents=True, exist_ok=True)
+            env[name] = str(home / name)
+        self.started = time.monotonic()
+        self.process = subprocess.Popen([APP], env=env)
+        self.browser = None
+
+        def connect():
+            try:
+                self.browser = pw.chromium.connect_over_cdp("http://127.0.0.1:9333", timeout=2000)
+            except Exception:
+                assert self.process.poll() is None, "the program exited"
+                return False
+            return True
+
+        until("window", connect, 90)
+        self.page = self.browser.contexts[0].pages[0]
+        until("interface", lambda: self.page.url.startswith("http://127.0.0.1:"), 180)
+        print(f"ready in {time.monotonic() - self.started:.1f} s")
+
+    def close(self):
+        subprocess.run(["taskkill", "/pid", str(self.process.pid)], check=True)  # the same message as the X button
+        assert self.process.wait(60) == 0
+        until("database stopped", lambda: not own_postgres())
+
+    def crash(self):
+        subprocess.run(["taskkill", "/f", "/pid", str(self.process.pid)], check=True)
+        self.process.wait(30)
+        until("window gone", lambda: not running("FinPlatform.exe"))
+
+
+def powershell(script: str) -> str:
+    return subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, check=True).stdout
+
+
+def own_postgres() -> bool:
+    return "FinPlatform" in powershell("(Get-Process postgres -ErrorAction SilentlyContinue).Path")
+
+
+def install(setup: str):
+    subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=600)
+    assert APP.exists()
+
+
+def main(setup: str):
+    EVIDENCE.mkdir(exist_ok=True)
+    home = Path("C:/Users/محمد تجربة")
+    books = Path(os.environ["ProgramData"]) / "FinPlatform"
+    try:
+        install(setup)
+        with sync_playwright() as pw:
+            w = Window(pw, home)
+            code = set_up(w.page)
+            work(w.page)
+            folder = next(books.iterdir())
+            listening = powershell(
+                "Get-NetTCPConnection -State Listen | Where-Object { (Get-Process -Id $_.OwningProcess).Path "
+                "-like '*FinPlatform*' } | ForEach-Object LocalAddress"
+            ).split()
+            assert len(listening) >= 2 and set(listening) == {"127.0.0.1"}, listening
+            access = subprocess.run(["icacls", folder], capture_output=True, text=True).stdout
+            assert "Everyone" not in access and "BUILTIN\\Users" not in access, access
+            second = subprocess.run([APP], timeout=60)
+            assert second.returncode == 0 and len(running("FinPlatform.exe")) == 1, "a second copy opened"
+            print("PASS first run, import, approval, local only, single window")
+
+            w.crash()
+            w = Window(pw, home)
+            check_books(w.page)  # still signed in, nothing lost
+            restore(folder)
+            w.close()
+            print("PASS books survive a crash; the daily backup restores")
+
+            install(setup)
+            w = Window(pw, home)
+            check_books(w.page)
+            w.page.get_by_role("button", name="تسجيل الخروج").click()
+            w.page.get_by_role("button", name="نسيت كلمة المرور").click()
+            w.page.locator("[name=email]").fill(EMAIL)
+            w.page.locator("[name=code]").fill(code)
+            w.page.locator("[name=new]").fill(PASSWORD + " 2")
+            w.page.get_by_role("button", name="تغيير كلمة المرور والدخول").click()
+            assert w.page.get_by_test_id("recovery-code").inner_text() != code
+            w.page.get_by_label("حفظت الرمز").check()
+            w.page.get_by_role("button", name="متابعة").click()
+            check_books(w.page)
+            w.close()
+            print("PASS update keeps the books; password recovery")
+
+        subprocess.run([APP.parent / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES"], check=True)
+        until("program removed", lambda: not APP.exists())
+        assert (folder / "database" / "PG_VERSION").exists(), "uninstalling removed the books"
+        print("PASS uninstall keeps the books")
+    finally:
+        for log in books.glob("*/logs"):
+            shutil.copytree(log, EVIDENCE / "logs", dirs_exist_ok=True)
+
+
+def restore(folder: Path):
+    """Bring the backup back into an empty database and compare every table's row count."""
+    import psycopg
+
+    dump = next((folder / "backups").glob("*.dump"))
+    key = (folder / "database.key").read_text()
+    port = (folder / "database" / "postmaster.pid").read_text().splitlines()[3]
+    where = f"host=127.0.0.1 port={port} user=fin password={key} dbname="
+    with psycopg.connect(where + "postgres", autocommit=True) as c:
+        c.execute("CREATE DATABASE restored")
+        subprocess.run(
+            [APP.parent / "pgsql/bin/pg_restore.exe", "-h", "127.0.0.1", "-p", port, "-U", "fin", "-d", "restored",
+             "--exit-on-error", dump], env=os.environ | {"PGPASSWORD": key}, check=True,
+        )  # fmt: skip
+        lines = "SELECT count(*), sum(closing_debit), sum(closing_credit) FROM trial_balance_lines"
+        with psycopg.connect(where + "restored") as r, psycopg.connect(where + "fin") as live:
+            got, want = r.execute(lines).fetchone(), live.execute(lines).fetchone()
+        assert got == want and got[0] == 22, (got, want)
+        c.execute("DROP DATABASE restored")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main(sys.argv[1])
