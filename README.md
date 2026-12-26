@@ -4,7 +4,21 @@ Bilingual (Arabic and English) platform that turns accounting data into validate
 **Phase 1 is built**: database, sign-in and roles, Excel/CSV import, chart of accounts and trial balance validation.
 Odoo, account mapping, financial statements, ratios, audit tests and the AI analyst come in later phases.
 
-## Run it
+## On one Windows computer
+
+`FinPlatform-Setup-x.y.z.exe` installs it like any other program: no Docker, no commands. Each person who installs it
+has their own books on their own computer; nothing is shared or sent anywhere.
+
+- Windows 10 (1809 or later) or 11, 64-bit. Installing needs administrator approval.
+- The file is not code-signed, so Windows shows "Windows protected your PC": More info, then Run anyway.
+- Books: `C:\ProgramData\FinPlatform\<account id>`, readable by that Windows account and administrators. Updating or
+  uninstalling leaves them in place.
+- A copy is taken on the first opening of each day, in `backups` in the same folder; the newest 14 stay. They protect
+  against mistakes, not against losing the disk. There is no restore button yet: use `pg_restore`.
+- The build is `.github/workflows/windows.yml`. It installs the result on Windows and works through it with
+  `desktop/try_installed.py`, then leaves it in a draft release. Before a new version, raise `VERSION` there.
+
+## On a server, for several people
 
 Needs Docker.
 
@@ -47,6 +61,7 @@ backend/app/engine/      pure calculation and validation, exact decimals, no dat
 backend/app/importing/   file reading, column suggestions, import workflow
 backend/app/routers/     HTTP API (docs at /api/docs)
 backend/alembic/         schema and the triggers that make history append-only
+desktop/                 Windows program: launcher, installer and the test that uses the installed copy
 frontend/src/            React, TypeScript, Tailwind; all wording in messages.ts
 docs/                    test report
 ```

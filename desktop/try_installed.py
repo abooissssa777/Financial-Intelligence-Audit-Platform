@@ -96,7 +96,8 @@ def running(image: str) -> list[int]:
 
 
 def until(what, test, seconds=60):
-    for _ in range(seconds * 4):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
         if test():
             return
         time.sleep(0.25)
@@ -134,7 +135,7 @@ class Window:
             print(self.error)
             raise
         self.page = self.browser.contexts[0].pages[0]
-        until("interface", lambda: self.page.url.startswith("http://127.0.0.1:"), 180)
+        self.page.wait_for_url("http://127.0.0.1:*/**", timeout=180_000)
         print(f"ready in {time.monotonic() - self.started:.1f} s")
 
     def close(self):
@@ -244,5 +245,5 @@ def restore(folder: Path):
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     main(sys.argv[1])
