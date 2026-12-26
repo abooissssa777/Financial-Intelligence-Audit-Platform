@@ -16,7 +16,7 @@ has their own books on their own computer; nothing is shared or sent anywhere.
 - A copy is taken on the first opening of each day, in `backups` in the same folder; the newest 14 stay. They protect
   against mistakes, not against losing the disk. There is no restore button yet: use `pg_restore`.
 - The build is `.github/workflows/windows.yml`. It installs the result on Windows and works through it with
-  `desktop/try_installed.py`, then leaves it in a draft release. Before a new version, raise `VERSION` there.
+  `desktop/try_installed.py`, then keeps it as the run's `installer` artifact. Before a new version, raise `VERSION` there.
 
 ## On a server, for several people
 
