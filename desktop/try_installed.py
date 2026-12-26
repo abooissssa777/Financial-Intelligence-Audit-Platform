@@ -114,7 +114,7 @@ class Window:
             env[name] = str(home / name)
         self.started = time.monotonic()
         self.process = subprocess.Popen([APP], env=env)
-        self.browser = None
+        self.browser = self.error = None
 
         def connect():
             try:
@@ -123,7 +123,10 @@ class Window:
                 self.error = e
                 assert self.process.poll() is None, "the program exited"
                 return False
-            return True
+            if self.browser.contexts and self.browser.contexts[0].pages:
+                return True
+            self.browser.close()  # connected before the window had its page
+            return False
 
         try:
             until("window", connect, 90)
