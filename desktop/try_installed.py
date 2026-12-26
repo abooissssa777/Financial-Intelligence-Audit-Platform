@@ -92,7 +92,7 @@ APP = Path(os.environ.get("ProgramFiles", "")) / "FinPlatform" / "FinPlatform.ex
 
 def running(image: str) -> list[int]:
     out = subprocess.run(["tasklist", "/fi", f"imagename eq {image}", "/fo", "csv", "/nh"], capture_output=True).stdout
-    return [int(m) for m in re.findall(rb'","(\d+)","', out)]
+    return [int(m) for m in re.findall(rb'^"[^"]*","(\d+)"', out, re.M)]
 
 
 def until(what, test, seconds=60):
@@ -181,7 +181,7 @@ def main(setup: str):
             access = subprocess.run(["icacls", folder], capture_output=True, text=True).stdout
             assert "Everyone" not in access and "BUILTIN\\Users" not in access, access
             second = subprocess.run([APP], timeout=60)
-            assert second.returncode == 0 and len(running("FinPlatform.exe")) == 1, "a second copy opened"
+            assert second.returncode == 0 and len(running("FinPlatform.exe")) == 1, (second, running("FinPlatform.exe"))
             print("PASS first run, import, approval, local only, single window")
 
             w.crash()
