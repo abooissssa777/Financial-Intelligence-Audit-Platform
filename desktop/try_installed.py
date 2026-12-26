@@ -108,7 +108,7 @@ class Window:
 
     def __init__(self, pw, home: Path):
         # An Arabic account name puts every profile path outside ASCII
-        env = os.environ | {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333"}
+        env = os.environ | {"FIN_TEST_WINDOW_PORT": "9333"}
         for name in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
             (home / name).mkdir(parents=True, exist_ok=True)
             env[name] = str(home / name)
@@ -119,12 +119,17 @@ class Window:
         def connect():
             try:
                 self.browser = pw.chromium.connect_over_cdp("http://127.0.0.1:9333", timeout=2000)
-            except Exception:
+            except Exception as e:
+                self.error = e
                 assert self.process.poll() is None, "the program exited"
                 return False
             return True
 
-        until("window", connect, 90)
+        try:
+            until("window", connect, 90)
+        except AssertionError:
+            print(self.error)
+            raise
         self.page = self.browser.contexts[0].pages[0]
         until("interface", lambda: self.page.url.startswith("http://127.0.0.1:"), 180)
         print(f"ready in {time.monotonic() - self.started:.1f} s")
@@ -202,6 +207,13 @@ def main(setup: str):
         until("program removed", lambda: not APP.exists())
         assert (folder / "database" / "PG_VERSION").exists(), "uninstalling removed the books"
         print("PASS uninstall keeps the books")
+    except BaseException:
+        from PIL import ImageGrab
+
+        ImageGrab.grab().save(EVIDENCE / "failure-screen.png")
+        for log in books.glob("*/logs/*"):
+            print(f"---- {log.name}", log.read_text("utf-8", "replace")[-6000:], sep="\n")
+        raise
     finally:
         for log in books.glob("*/logs"):
             shutil.copytree(log, EVIDENCE / "logs", dirs_exist_ok=True)

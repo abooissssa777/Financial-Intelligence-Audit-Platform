@@ -243,6 +243,8 @@ def main() -> None:
 
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.settings["ALLOW_FILE_URLS"] = False
+    if port := os.environ.get("FIN_TEST_WINDOW_PORT"):  # try_installed.py drives the window through this
+        webview.settings["REMOTE_DEBUGGING_PORT"] = int(port)
     program = Program(folder)
     window = webview.create_window(TITLE, html=STARTING, width=1280, height=820, min_size=(420, 560), maximized=True)
     try:
