@@ -1,0 +1,136 @@
+import { useQuery } from '@tanstack/react-query'
+import { BookOpen, CalendarDays, FileUp, KeyRound, Languages, LayoutDashboard, ListTree, LogOut, Menu, ScrollText, Settings } from 'lucide-react'
+import { useState } from 'react'
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { api, ApiError, type Company, type Me, queryClient } from './api'
+import { CompanyContext } from './company'
+import { useI18n } from './i18n'
+import { Accounts } from './pages/Accounts'
+import { Admin } from './pages/Admin'
+import { AuditLog } from './pages/AuditLog'
+import { ImportDetail } from './pages/ImportDetail'
+import { Imports } from './pages/Imports'
+import { Login, Password } from './pages/Login'
+import { Overview } from './pages/Overview'
+import { Periods } from './pages/Periods'
+import { TrialBalanceDetail, TrialBalances } from './pages/TrialBalances'
+import { Button, Empty, ErrorNotice, Select } from './ui'
+
+export default function App() {
+  const { t } = useI18n()
+  const me = useQuery({
+    queryKey: ['me'],
+    staleTime: Infinity,
+    queryFn: () => api<Me>('GET', '/auth/me').catch((e) => { if (e instanceof ApiError && e.status === 401) return null; throw e }),
+  })
+  const health = useQuery({ queryKey: ['health'], staleTime: Infinity, queryFn: () => api<{ environment: string }>('GET', '/health') })
+  return (
+    <>
+      {health.data?.environment === 'demo' && <p className="bg-warn px-4 py-1.5 text-center text-sm font-medium text-white">{t('demo')}</p>}
+      {me.data === undefined
+        ? <div className="p-10 text-center">{me.error ? <ErrorNotice error={me.error} retry={() => me.refetch()} /> : t('loading')}</div>
+        : me.data === null ? <Login /> : me.data.must_change_password ? <Password first /> : <Shell me={me.data} />}
+    </>
+  )
+}
+
+function Shell({ me }: { me: Me }) {
+  const { t, name, lang, setLang, toggleDigits } = useI18n()
+  const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const [picked, pick] = useState(() => localStorage.getItem('fin.company'))
+  const company: Company | undefined = me.companies.find((c) => c.id === picked) ?? me.companies[0]
+  const role = company?.role
+  const links = [
+    company && (['/', t('nav_overview'), LayoutDashboard] as const),
+    role && role !== 'executive' && (['/imports', t('nav_imports'), FileUp] as const),
+    company && (['/trial-balances', t('nav_tb'), BookOpen] as const),
+    company && (['/accounts', t('nav_accounts'), ListTree] as const),
+    company && (['/periods', t('nav_periods'), CalendarDays] as const),
+    (role === 'financial_manager' || role === 'internal_auditor') && (['/audit-log', t('nav_audit'), ScrollText] as const),
+    me.is_system_admin && (['/admin', t('nav_admin'), Settings] as const),
+  ].filter((x) => !!x)
+  const signOut = async () => {
+    await api('POST', '/auth/logout').catch(() => null)
+    queryClient.clear()
+    queryClient.setQueryData(['me'], null)
+    navigate('/')
+  }
+  return (
+    <div className="min-h-dvh lg:grid lg:grid-cols-[15.5rem_1fr]">
+      <aside className="border-rule bg-white lg:sticky lg:top-0 lg:h-dvh lg:border-e">
+        <div className="flex items-center justify-between gap-2 px-4 py-3 lg:py-5">
+          <span className="flex items-center gap-2.5 text-sm leading-snug font-semibold"><img src="/icon.svg" alt="" className="size-8" />{t('app')}</span>
+          <Button look="quiet" className="lg:hidden" aria-expanded={open} aria-label={t('menu')} onClick={() => setOpen(!open)}><Menu className="size-5" /></Button>
+        </div>
+        <div className={`${open ? 'flex' : 'hidden'} flex-col gap-4 px-3 pb-4 lg:flex lg:h-[calc(100%-5rem)]`}>
+          {company && (
+            <div className="px-1">
+              <Select
+                aria-label={t('company')} value={company.id}
+                onChange={(e) => { localStorage.setItem('fin.company', e.target.value); pick(e.target.value); navigate(pathname.startsWith('/admin') ? pathname : '/') }}
+              >
+                {me.companies.map((c) => <option key={c.id} value={c.id}>{name(c)}</option>)}
+              </Select>
+              <p className="text-muted mt-1.5 text-xs">{t(`role_${company.role}`)}</p>
+            </div>
+          )}
+          <nav className="flex-1 space-y-0.5">
+            {links.map(([to, label, Icon]) => (
+              <NavLink
+                key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}
+                className={({ isActive }) => `flex items-center gap-2.5 rounded-md px-3 py-2 text-sm ${isActive ? 'bg-palm-soft text-palm font-semibold' : 'hover:bg-paper'}`}
+              >
+                <Icon className="size-4.5" />{label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="border-rule space-y-0.5 border-t pt-3 text-sm">
+            <p className="truncate px-3 pb-1 font-medium">{me.full_name}</p>
+            <FootButton icon={Languages} onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{t('switch_language')}</FootButton>
+            <FootButton onClick={toggleDigits}>{t('numerals')}</FootButton>
+            <FootButton icon={KeyRound} onClick={() => { setOpen(false); navigate('/password') }}>{t('change_password')}</FootButton>
+            <FootButton icon={LogOut} onClick={signOut}>{t('sign_out')}</FootButton>
+          </div>
+        </div>
+      </aside>
+      <main className="min-w-0 px-4 py-6 lg:px-8">
+        <Routes>
+          <Route path="/password" element={<Password />} />
+          {me.is_system_admin && <Route path="/admin" element={<Admin me={me} />} />}
+          <Route
+            path="*"
+            element={company
+              ? <CompanyContext key={company.id} value={{ company, me }}><CompanyRoutes role={company.role} /></CompanyContext>
+              : <Empty title={t('no_company')} hint={t(me.is_system_admin ? 'no_company_admin' : 'no_company_user')} />}
+          />
+        </Routes>
+      </main>
+    </div>
+  )
+}
+
+function FootButton({ icon: Icon, ...p }: { icon?: typeof Menu; onClick: () => void; children: string }) {
+  return (
+    <button type="button" onClick={p.onClick} className="hover:bg-paper flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-start">
+      {Icon ? <Icon className="size-4" /> : <span className="w-4 text-center text-xs" aria-hidden>#</span>}{p.children}
+    </button>
+  )
+}
+
+function CompanyRoutes({ role }: { role: Company['role'] }) {
+  return (
+    <Routes>
+      <Route path="/" element={<Overview />} />
+      <Route path="/trial-balances" element={<TrialBalances />} />
+      <Route path="/trial-balances/:id" element={<TrialBalanceDetail />} />
+      <Route path="/accounts" element={<Accounts />} />
+      <Route path="/periods" element={<Periods />} />
+      {role !== 'executive' && <Route path="/imports" element={<Imports />} />}
+      {role !== 'executive' && <Route path="/imports/:id" element={<ImportDetail />} />}
+      {(role === 'financial_manager' || role === 'internal_auditor') && <Route path="/audit-log" element={<AuditLog />} />}
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+}

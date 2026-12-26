@@ -1,0 +1,52 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  --color-paper: #f5f7f5;
+  --color-ink: #17231f;
+  --color-muted: #5b6b65;
+  --color-rule: #dbe2de;
+  --color-palm: #0f5c4a;
+  --color-palm-soft: #e3efea;
+  --color-warn: #8a5300;
+  --color-warn-soft: #fdf1da;
+  --color-bad: #a82a22;
+  --color-bad-soft: #fbe9e7;
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-size: 15px;
+}
+button:not(:disabled),
+[role='button'] {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--color-palm);
+  outline-offset: 2px;
+}
+
+@layer components {
+  .ledger {
+    @apply w-full text-sm;
+  }
+  .ledger th {
+    @apply text-muted border-rule border-b px-3 py-2 text-start font-medium whitespace-nowrap;
+  }
+  .ledger td {
+    @apply border-rule/70 border-b px-3 py-2 align-top;
+  }
+  .ledger tbody tr:hover {
+    @apply bg-paper;
+  }
+  .ledger .amount {
+    @apply text-end whitespace-nowrap tabular-nums;
+  }
+  /* The accountant's closing rule: single line above, double line below */
+  .ledger tfoot td {
+    @apply border-ink border-t font-semibold;
+    border-bottom: 3px double var(--color-ink);
+  }
+}

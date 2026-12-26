@@ -21,28 +21,25 @@ ACCOUNTS = [
     ("2301", "مخصص نهاية الخدمة", "liability", "-389041.00", "24000.00", "97500.00"),
     ("3101", "رأس المال", "equity", "-3000000.00", "0", "0"),
     ("3201", "أرباح مبقاة", "equity", "-1234000.00", "0", "0"),
-    ("4101", "إيرادات المبيعات", "income", "0", "0", "6900000.00"),
+    ("4101", "إيرادات المبيعات", "income", "0", "0", "7213799.75"),
     ("4102", "مردودات ومسموحات المبيعات", "income", "0", "84500.00", "0"),
     ("5101", "تكلفة المبيعات", "expense", "0", "5104220.35", "0"),
     ("5201", "رواتب وأجور", "expense", "0", "742000.00", "0"),
     ("5202", "إيجارات", "expense", "0", "180000.00", "0"),
     ("5203", "مصروف استهلاك", "expense", "0", "345000.00", "0"),
     ("5204", "مصروفات عمومية وإدارية", "expense", "0", "96844.85", "0"),
-    ("5301", "تكاليف تمويل", "expense", "0", "0", "0"),
+    ("5301", "تكاليف تمويل", "expense", "0", "84000.00", "0"),
 ]
 GROUPS = {"1": "الأصول", "2": "الالتزامات", "3": "حقوق الملكية", "4": "الإيرادات", "5": "المصروفات"}
 D = Decimal
 
 
 def rows():
-    """Opening, movement and closing for each account. Finance cost is the balancing movement."""
+    """Opening, movement and closing for each account."""
     out = []
-    gap = sum(D(d) - D(c) for *_, d, c in ACCOUNTS)
-    assert sum(D(a[3]) for a in ACCOUNTS) == 0
+    assert sum(D(a[3]) for a in ACCOUNTS) == 0 == sum(D(d) - D(c) for *_, d, c in ACCOUNTS)
     for code, name, kind, opening, debit, credit in ACCOUNTS:
         o, d, c = D(opening), D(debit), D(credit)
-        if code == "5301":
-            d, c = (max(-gap, D(0)), max(gap, D(0)))
         n = o + d - c
         out.append((code, name, kind, max(o, D(0)), max(-o, D(0)), d, c, max(n, D(0)), max(-n, D(0))))
     return out

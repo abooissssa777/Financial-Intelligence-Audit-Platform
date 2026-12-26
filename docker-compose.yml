@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: fin
+      POSTGRES_DB: fin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U fin]
+      interval: 5s
+      retries: 20
+  api:
+    build: backend
+    environment:
+      FIN_DATABASE_URL: postgresql+psycopg://fin:${POSTGRES_PASSWORD}@db/fin
+      FIN_ENVIRONMENT: ${FIN_ENVIRONMENT:-production}
+      FIN_COOKIE_SECURE: ${FIN_COOKIE_SECURE:-true}
+    depends_on:
+      db: { condition: service_healthy }
+  web:
+    build: frontend
+    # Local only. Put an HTTPS proxy in front before anyone else connects.
+    ports: ["127.0.0.1:8080:80"]
+    depends_on: [api]
+volumes:
+  db:
