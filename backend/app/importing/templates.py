@@ -7,47 +7,55 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from ..engine.lines import LINES
+
 SPARE = 8  # lines left to fill under each group
 
-# code, Arabic, English, class. A group's parent is the nearest shorter code.
+# code, Arabic, English, class, statement line of the accounts under it. A group's parent is the nearest shorter code.
 GROUPS = [
-    ("1", "الأصول", "Assets", "asset"),
-    ("11", "الأصول المتداولة", "Current assets", "asset_current"),
-    ("111", "النقد والبنوك", "Cash and banks", "asset_current"),
-    ("112", "العملاء والذمم المدينة", "Trade receivables", "asset_current"),
-    ("113", "مخصص خسائر الائتمان المتوقعة", "Allowance for expected credit losses", "asset_current_contra"),
-    ("114", "المخزون", "Inventory", "asset_current"),
-    ("115", "دفعات مقدمة للموردين", "Advances to suppliers", "asset_current"),
-    ("116", "مصروفات مقدمة وأرصدة مدينة أخرى", "Prepayments and other receivables", "asset_current"),
-    ("12", "الأصول غير المتداولة", "Non-current assets", "asset_non_current"),
-    ("121", "ممتلكات وآلات ومعدات", "Property, plant and equipment", "asset_non_current"),
-    ("122", "مجمع الاستهلاك", "Accumulated depreciation", "asset_non_current_contra"),
-    ("123", "أصول غير ملموسة واستثمارات أخرى", "Intangible assets and other investments", "asset_non_current"),
-    ("2", "الالتزامات", "Liabilities", "liability"),
-    ("21", "الالتزامات المتداولة", "Current liabilities", "liability_current"),
-    ("211", "الموردون والذمم الدائنة", "Trade payables", "liability_current"),
-    ("212", "دفعات مقدمة من العملاء", "Advances from customers", "liability_current"),
-    ("213", "الضريبة والزكاة المستحقة", "VAT and zakat payable", "liability_current"),
-    ("214", "مصروفات مستحقة وأرصدة دائنة أخرى", "Accruals and other payables", "liability_current"),
-    ("215", "قروض قصيرة الأجل", "Short-term borrowings", "liability_current"),
-    ("22", "الالتزامات غير المتداولة", "Non-current liabilities", "liability_non_current"),
-    ("221", "قروض طويلة الأجل", "Long-term borrowings", "liability_non_current"),
-    ("222", "منافع نهاية الخدمة للموظفين", "Employees' end-of-service benefits", "liability_non_current"),
-    ("3", "حقوق الملكية", "Equity", "equity"),
-    ("31", "رأس المال", "Capital", "equity"),
-    ("32", "الاحتياطيات", "Reserves", "equity"),
-    ("33", "الأرباح المبقاة", "Retained earnings", "equity"),
-    ("4", "الإيرادات", "Revenue", "income"),
-    ("41", "إيرادات النشاط", "Operating revenue", "income_revenue"),
-    ("42", "مردودات ومسموحات المبيعات", "Sales returns and allowances", "income_revenue_contra"),
-    ("43", "إيرادات أخرى", "Other income", "income_other"),
-    ("5", "المصروفات", "Expenses", "expense"),
-    ("51", "تكلفة المبيعات", "Cost of sales", "expense_cost_of_sales"),
-    ("52", "مصروفات بيع وتسويق", "Selling and marketing expenses", "expense_selling"),
-    ("53", "مصروفات إدارية وعمومية", "General and administrative expenses", "expense_admin"),
-    ("54", "تكاليف التمويل", "Finance costs", "expense_finance"),
-    ("55", "الزكاة وضريبة الدخل", "Zakat and income tax", "expense_zakat_tax"),
-    ("56", "مصروفات أخرى", "Other expenses", "expense_other"),
+    ("1", "الأصول", "Assets", "asset", None),
+    ("11", "الأصول المتداولة", "Current assets", "asset_current", None),
+    ("111", "النقد والبنوك", "Cash and banks", "asset_current", "cash"),
+    ("112", "العملاء والذمم المدينة", "Trade receivables", "asset_current", "receivables_gross"),
+    ("113", "مخصص خسائر الائتمان المتوقعة", "Allowance for expected credit losses", "asset_current_contra", "receivables_allowance"),
+    ("114", "المخزون", "Inventory", "asset_current", "inventory_cost"),
+    ("115", "دفعات مقدمة للموردين", "Advances to suppliers", "asset_current", "supplier_advances_gross"),
+    ("116", "مصروفات مقدمة وأرصدة مدينة أخرى", "Prepayments and other receivables", "asset_current", "prepayments"),
+    ("12", "الأصول غير المتداولة", "Non-current assets", "asset_non_current", None),
+    ("121", "ممتلكات وآلات ومعدات", "Property, plant and equipment", "asset_non_current", "ppe_cost"),
+    ("122", "مجمع الاستهلاك", "Accumulated depreciation", "asset_non_current_contra", "ppe_depreciation"),
+    ("123", "أصول غير ملموسة", "Intangible assets", "asset_non_current", "intangibles_cost"),
+    ("124", "استثمارات", "Investments", "asset_non_current", "investments"),
+    ("125", "أصول حق الاستخدام", "Right-of-use assets", "asset_non_current", "rou_cost"),
+    ("2", "الالتزامات", "Liabilities", "liability", None),
+    ("21", "الالتزامات المتداولة", "Current liabilities", "liability_current", None),
+    ("211", "الموردون والذمم الدائنة", "Trade payables", "liability_current", "trade_payables"),
+    ("212", "دفعات مقدمة من العملاء", "Advances from customers", "liability_current", "customer_advances"),
+    ("213", "ضريبة القيمة المضافة المستحقة", "VAT payable", "liability_current", "vat_payable"),
+    ("214", "مصروفات مستحقة وأرصدة دائنة أخرى", "Accruals and other payables", "liability_current", "accruals"),
+    ("215", "قروض قصيرة الأجل", "Short-term borrowings", "liability_current", "loans_current"),
+    ("216", "الزكاة المستحقة", "Zakat payable", "liability_current", "zakat_payable"),
+    ("217", "التزامات الإيجار - الجزء المتداول", "Lease liabilities, current portion", "liability_current", "lease_current"),
+    ("22", "الالتزامات غير المتداولة", "Non-current liabilities", "liability_non_current", None),
+    ("221", "قروض طويلة الأجل", "Long-term borrowings", "liability_non_current", "loans_non_current"),
+    ("222", "منافع نهاية الخدمة للموظفين", "Employees' end-of-service benefits", "liability_non_current", "end_of_service"),
+    ("223", "التزامات الإيجار - الجزء غير المتداول", "Lease liabilities, non-current portion", "liability_non_current", "lease_non_current"),
+    ("3", "حقوق الملكية", "Equity", "equity", None),
+    ("31", "رأس المال", "Capital", "equity", "capital"),
+    ("32", "الاحتياطيات", "Reserves", "equity", "statutory_reserve"),
+    ("33", "الأرباح المبقاة", "Retained earnings", "equity", "retained_earnings"),
+    ("34", "جاري الشركاء", "Partners' current accounts", "equity", "partners_current"),
+    ("4", "الإيرادات", "Revenue", "income", None),
+    ("41", "إيرادات النشاط", "Operating revenue", "income_revenue", "revenue_gross"),
+    ("42", "مردودات ومسموحات المبيعات", "Sales returns and allowances", "income_revenue_contra", "revenue_deductions"),
+    ("43", "إيرادات أخرى", "Other income", "income_other", "other_income_general"),
+    ("5", "المصروفات", "Expenses", "expense", None),
+    ("51", "تكلفة المبيعات", "Cost of sales", "expense_cost_of_sales", "cost_of_sales_direct"),
+    ("52", "مصروفات بيع وتسويق", "Selling and marketing expenses", "expense_selling", "selling_expenses"),
+    ("53", "مصروفات إدارية وعمومية", "General and administrative expenses", "expense_admin", "admin_expenses"),
+    ("54", "تكاليف التمويل", "Finance costs", "expense_finance", "finance_cost_paid"),
+    ("55", "الزكاة وضريبة الدخل", "Zakat and income tax", "expense_zakat_tax", "zakat"),
+    ("56", "مصروفات أخرى", "Other expenses", "expense_other", "other_expenses"),
 ]  # fmt: skip
 
 # Wording of the class column. engine/classes.py reads every one of these back exactly.
@@ -77,13 +85,14 @@ LABELS = {
 _TEXT = {
     "ar": {
         "chart_file": "نموذج شجرة الحسابات.xlsx", "chart_sheet": "شجرة الحسابات",
-        "chart_head": ("رقم الحساب", "اسم الحساب بالعربية", "اسم الحساب بالإنجليزية", "التصنيف", "الحساب الرئيسي"),
+        "chart_head": ("رقم الحساب", "اسم الحساب بالعربية", "اسم الحساب بالإنجليزية", "التصنيف", "بند القوائم المالية", "الحساب الرئيسي"),
         "tb_file": "نموذج ميزان المراجعة.xlsx", "tb_sheet": "ميزان المراجعة",
         "tb_head": ("رقم الحساب", "اسم الحساب", "افتتاحي مدين", "افتتاحي دائن", "حركة مدين", "حركة دائن", "ختامي مدين", "ختامي دائن"),
         "help": "طريقة التعبئة",
         "chart_help": [
             "اكتب حساباتك في الأسطر الفارغة تحت المجموعة المناسبة: رقم الحساب واسمه فقط.",
-            "التصنيف والحساب الرئيسي مكتوبان مسبقًا في كل سطر فارغ، فلا تحتاج إلى تعبئتهما.",
+            "التصنيف وبند القوائم والحساب الرئيسي مكتوبة مسبقًا في كل سطر فارغ، فلا تحتاج إلى تعبئتها.",
+            "إن كان حسابك يظهر في بند آخر من القوائم المالية، فاختره من القائمة في عمود «بند القوائم المالية».",
             "تحتاج إلى أسطر أكثر؟ انسخ سطرًا فارغًا من المجموعة نفسها ثم أدرجه تحتها.",
             "يمكنك تغيير أرقام المجموعات لتطابق أرقام نظامك، وحذف المجموعات التي لا تستخدمها.",
             "إن غيّرت اسم مجموعة، فغيّره أيضًا في عمود «الحساب الرئيسي».",
@@ -103,13 +112,14 @@ _TEXT = {
     },
     "en": {
         "chart_file": "Chart of accounts template.xlsx", "chart_sheet": "Chart of accounts",
-        "chart_head": ("Account code", "Arabic name", "English name", "Account type", "Parent account"),
+        "chart_head": ("Account code", "Arabic name", "English name", "Account type", "Statement line", "Parent account"),
         "tb_file": "Trial balance template.xlsx", "tb_sheet": "Trial balance",
         "tb_head": ("Account code", "Account name", "Opening debit", "Opening credit", "Movement debit", "Movement credit", "Closing debit", "Closing credit"),
         "help": "How to fill it in",
         "chart_help": [
             "Write your accounts in the empty lines under the right group: only the code and a name.",
-            "The type and parent account are already written on every empty line, so leave them as they are.",
+            "The type, statement line and parent account are already written on every empty line, so leave them as they are.",
+            "If an account belongs on another line of the statements, choose it from the list in the “Statement line” column.",
             "Need more lines? Copy an empty line from the same group and insert it below.",
             "You can change the group codes to match your system, and delete groups you do not use.",
             "If you rename a group, change its name in the “Parent account” column too.",
@@ -187,12 +197,13 @@ def _save(wb: Workbook) -> bytes:
 def chart_of_accounts(lang: str) -> tuple[str, bytes]:
     t, n = _TEXT[lang], ("ar", "en").index(lang)
     wb = Workbook()
-    ws = _sheet(wb, lang, t["chart_sheet"], t["chart_head"], (16, 42, 42, 32, 36))
-    names = {code: names for code, *names, _ in GROUPS}
+    ws = _sheet(wb, lang, t["chart_sheet"], t["chart_head"], (16, 42, 42, 32, 44, 36))
+    names = {code: (ar, en) for code, ar, en, *_ in GROUPS}
+    line_name = lambda code: getattr(LINES[code], lang) if code else None
     has_groups = {code[:-1] for code, *_ in GROUPS}
 
-    def line(code, ar, en, kind, parent, depth):
-        ws.append([code, ar, en, LABELS[kind][n], names[parent][n] if parent else None])
+    def line(code, ar, en, kind, place, parent, depth):
+        ws.append([code, ar, en, LABELS[kind][n], line_name(place), names[parent][n] if parent else None])
         for c in ws[ws.max_row]:
             c.border = _LINE
             c.font = Font(name=_FONT, bold=bool(code), color="6B7280" if not code and c.column > 3 else "1D2A26")
@@ -202,19 +213,21 @@ def chart_of_accounts(lang: str) -> tuple[str, bytes]:
         ws.cell(ws.max_row, 1).number_format = "@"
         ws.cell(ws.max_row, 2).alignment = ws.cell(ws.max_row, 3).alignment = Alignment(indent=depth - 1)
 
-    for code, ar, en, kind in GROUPS:
-        line(code, ar, en, kind, code[:-1], len(code))
+    for code, ar, en, kind, place in GROUPS:
+        line(code, ar, en, kind, place, code[:-1], len(code))
         if code not in has_groups:
             for _ in range(SPARE):
-                line(None, None, None, kind, code, len(code) + 1)
+                line(None, None, None, kind, place, code, len(code) + 1)
     _direct(ws, lang)
     options = wb.create_sheet("_")
     options.sheet_state = "hidden"
-    for pair in LABELS.values():
-        options.append([pair[n]])
-    pick = DataValidation(type="list", formula1=f"_!$A$1:$A${len(LABELS)}", allow_blank=True)
-    pick.add(f"D2:D{ws.max_row + 1000}")
-    ws.add_data_validation(pick)
+    for col, names_ in (("D", [pair[n] for pair in LABELS.values()]), ("E", [line_name(x) for x in LINES])):
+        source = "A" if col == "D" else "B"
+        for r, value in enumerate(names_, 1):
+            options[f"{source}{r}"] = value
+        pick = DataValidation(type="list", formula1=f"_!${source}$1:${source}${len(names_)}", allow_blank=True)
+        pick.add(f"{col}2:{col}{ws.max_row + 1000}")
+        ws.add_data_validation(pick)
     _help(wb, lang, t["chart_help"])
     wb.move_sheet(options, 1)
     return t["chart_file"], _save(wb)

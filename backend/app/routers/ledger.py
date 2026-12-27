@@ -26,6 +26,7 @@ from ..models import (
     TrialBalanceLine,
     User,
 )
+from ..reporting import used_accounts
 from ..security import Scope, in_company
 
 router = APIRouter(prefix="/api/companies/{company_id}", tags=["ledger"])
@@ -146,7 +147,10 @@ def set_period(
 def accounts(s: Scope = Depends(in_company("read")), db: Session = Depends(get_db)):
     rows = list(db.scalars(select(Account).where(Account.company_id == s.company.id).order_by(Account.code)))
     above = {a.parent_code for a in rows}
-    return [account_out(a) | {"unclassified": not Class(a.type, a.section).complete and a.code not in above} for a in rows]
+    used = used_accounts(db, s.company.id)
+    # An account that never carried an amount holds nothing up, so it is not reported as open
+    open_ = lambda a: not (Class(a.type, a.section).complete or a.statement_line) and a.code not in above and (used is None or a.id in used)
+    return [account_out(a) | {"unclassified": open_(a)} for a in rows]
 
 
 def _check_parent(db: Session, s: Scope, code: str, parent: str | None) -> None:
@@ -296,8 +300,10 @@ def overview(s: Scope = Depends(in_company("read")), db: Session = Depends(get_d
     cid = s.company.id
     count = lambda *where: db.scalar(select(func.count()).select_from(Account).where(Account.company_id == cid, *where))
     above = select(Account.parent_code).where(Account.company_id == cid, Account.parent_code.is_not(None))
+    used = used_accounts(db, cid)
     open_ = and_(
-        or_(Account.type.is_(None), and_(Account.type != "equity", Account.section.is_(None))), Account.code.not_in(above)
+        or_(Account.type.is_(None), and_(Account.type != "equity", Account.section.is_(None))), Account.code.not_in(above),
+        Account.statement_line.is_(None), *([] if used is None else [Account.id.in_(used)]),
     )
     latest = db.scalar(
         select(TrialBalance).options(*_TB_LOAD).join(TrialBalance.period)

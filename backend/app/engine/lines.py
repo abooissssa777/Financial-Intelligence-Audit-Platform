@@ -63,6 +63,7 @@ _ALL = [
         for c, ar, en in (
             ("capital", "رأس المال", "Share capital"),
             ("statutory_reserve", "احتياطي نظامي", "Statutory reserve"),
+            ("other_reserves", "احتياطيات أخرى", "Other reserves"),
             ("other_comprehensive_reserve", "احتياطي الدخل الشامل الآخر", "Other comprehensive income reserve"),
             ("partners_current", "جاري الشركاء", "Partners' current accounts"),
             ("retained_earnings", "أرباح مبقاة", "Retained earnings"),
@@ -147,9 +148,27 @@ def face_title(face: str) -> tuple[str, str]:
 
 def allowed(line: str, type_: str | None) -> bool:
     """Income and expense accounts stay in profit or loss, and the others in the statement of financial position."""
-    if line not in LINES or type_ is None:
+    if line not in LINES:
         return False
-    return (LINES[line].block == "profit_or_loss") == (type_ in ("income", "expense"))
+    return type_ is None or (LINES[line].block == "profit_or_loss") == (type_ in ("income", "expense"))
+
+
+def line_list() -> list[dict]:
+    return [{"code": x.code, "block": x.block, "ar": x.ar, "en": x.en} for x in LINES.values()]
+
+
+_NAMES = {fold(n): x.code for x in _ALL for n in (x.code, x.ar, x.en)}
+
+
+def read(text: str) -> str | None:
+    """The line a cell names, as the template's list writes it."""
+    return _NAMES.get(fold(text))
+
+
+def placed(line: str) -> tuple[str, str | None, bool | None]:
+    """(type, section, contra) of an account that has nothing but its line."""
+    x = LINES[line]
+    return x.type, x.section, x.contra or None
 
 
 def differs(line: str, type_: str | None, section: str | None) -> bool:
@@ -246,6 +265,13 @@ def _suggest_asset(section: str | None, contra: bool, n: str, both: str) -> str 
         return "receivables_gross"
     if _any(both, "بنك", "بنوك", "مصرف", "صندوق", "نقد", "bank", "cash"):
         return "cash"
+    if _any(n, "افتتاحي", "opening balance"):
+        return "other_current_assets"
+    # Card terminals, and what a bank feed has not matched yet, sit between a sale and the bank
+    if _any(n, "مدي", "شبكه", "نقاط بيع", "point of sale") or (_any(both, "معلق", "outstanding") and _any(n, "مدفوعات", "مقبوضات", "payment", "receipt")):
+        return "cash"
+    if _any(both, "وسيط", "معلق", "suspense", "clearing"):
+        return "other_current_assets"
     if _any(both, "مدينه", *_VAT):
         return "prepayments"
     return None
@@ -286,10 +312,12 @@ def _suggest_liability(section: str | None, n: str, both: str) -> str | None:
 def _suggest_equity(both: str) -> str | None:
     if _any(both, "جاري", "current account"):
         return "partners_current"
-    if _any(both, "احتياطي نظامي", "statutory reserve"):
+    if _any(both, "احتياطي نظامي", "احتياطي قانوني", "statutory reserve", "legal reserve"):
         return "statutory_reserve"
     if _any(both, "دخل شامل", "comprehensive"):
         return "other_comprehensive_reserve"
+    if _any(both, "احتياطي", "reserve"):
+        return "other_reserves"
     if _any(both, "راس المال", "راس مال", "capital"):
         return "capital"
     return "retained_earnings" if _any(both, "ارباح", "خسائر", "earnings", "profit") else None

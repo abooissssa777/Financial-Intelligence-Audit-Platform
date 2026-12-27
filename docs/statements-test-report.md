@@ -1,10 +1,10 @@
 # Financial statements test report
 
-Version 1.2.0, run on 2026-12-27. Every figure and name in the committed tests is fictional.
+Versions 1.2.0 and 1.3.0, run on 2026-12-27. Every figure and name in the committed tests is fictional.
 
 ## Automated tests
 
-140 backend tests pass, 32 of them new (`backend/tests/test_statements.py`).
+All 146 backend tests pass (`backend/tests/test_statements.py`, `test_charts.py` and the earlier ones).
 
 | Checked | Result |
 | --- | --- |
@@ -13,6 +13,9 @@ Version 1.2.0, run on 2026-12-27. Every figure and name in the committed tests i
 | An amount on any of the statement lines keeps the position balanced and enters the cash flows exactly once | passed |
 | The 22-account company: net profit 577,234.55; both sides of the position equal in both columns | passed |
 | Statements stay closed until each account with a balance has a confirmed line; an auditor cannot change one | passed |
+| Lines confirmed during the chart import, or written in the template, leave nothing to link after approval | passed |
+| Unclear accounts are listed apart; a name with no clue follows its group or its neighbours | passed |
+| Accounts without balances block nothing and are not counted as unclassified | passed |
 | Partner ledger as Odoo exports it: reconciled, split by sign, tax authority on its own line, replaced with a reason | passed |
 | A partner list that disagrees with the trial balance is reported and not used | passed |
 | Partner templates (Arabic, English) filled and imported back | passed |

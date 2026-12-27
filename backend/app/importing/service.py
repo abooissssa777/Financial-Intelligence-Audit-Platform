@@ -14,6 +14,7 @@ from .. import audit
 from ..config import get_settings
 from ..engine import chart, classes, partners
 from ..engine import trial_balance as tb
+from ..engine.lines import allowed
 from ..engine.numbers import clean_text
 from ..errors import fail
 from ..models import (
@@ -129,7 +130,7 @@ def apply_mapping(
     db.execute(delete(ImportRow).where(ImportRow.batch_id == batch.id))
     start = header_row - 1 + header_rows
     # Prepared lines of the template that nobody filled in hold a class and a parent but no account
-    told = {c for f, c in mapping.items() if dated or f not in ("type", "group", "parent_code", "level")}
+    told = {c for f, c in mapping.items() if dated or f not in ("type", "group", "parent_code", "level", "line")}
     hints = set() if dated else set(mapping.values()) - told
     rows = [
         {"id": uuid.uuid4(), "batch_id": batch.id, "row_no": n + 1, "raw": r, "corrections": {}, "issues": []}
@@ -186,17 +187,33 @@ def stored_fields(a: Account) -> dict:
 
 def open_groups(db: Session, company: Company, batch: ImportBatch) -> list[dict]:
     """Accounts the file does not fully classify, gathered for the user to settle group by group."""
+    chart_ = _chart(db, company, batch)
+    return chart_.groups() if chart_ else []
+
+
+def _chart(db: Session, company: Company, batch: ImportBatch) -> chart.Chart | None:
     if batch.kind != ImportKind.chart_of_accounts or not batch.mapping:
-        return []
+        return None
     source = [tb.SourceRow(r.row_no, effective(r, batch.mapping), r.raw, r.excluded) for r in rows_of(db, batch)]
     accounts = db.scalars(select(Account).where(Account.company_id == company.id))
-    return chart.Chart(source, {a.code: stored_fields(a) for a in accounts}, set(batch.mapping), batch.choices).groups()
+    return chart.Chart(source, {a.code: stored_fields(a) for a in accounts}, set(batch.mapping), batch.choices)
+
+
+def statement_lines(db: Session, company: Company, batch: ImportBatch) -> list[dict]:
+    chart_ = _chart(db, company, batch)
+    return chart_.placements() if chart_ else []
 
 
 def choose(db: Session, request: Request, scope: Scope, batch: ImportBatch, choices: dict[str, str | None]) -> None:
     if batch.kind != ImportKind.chart_of_accounts:
         raise fail(422, "class_invalid")
-    if any(k[:2] not in ("a:", "v:", "g:", "p:") or (v is not None and not classes.parse(v)) for k, v in choices.items()):
+    if placed := {k[2:]: v for k, v in choices.items() if k.startswith("l:") and v is not None}:
+        types = {a["code"]: a["type"] for a in statement_lines(db, scope.company, batch)}
+        for account, line in placed.items():
+            if account not in types or not allowed(line, types[account]):
+                raise fail(422, "line_not_allowed", code=account)
+    choices_of_class = {k: v for k, v in choices.items() if not k.startswith("l:")}
+    if any(k[:2] not in ("a:", "v:", "g:", "p:") or (v is not None and not classes.parse(v)) for k, v in choices_of_class.items()):
         raise fail(422, "class_invalid")
     before = {k: batch.choices.get(k) for k in choices}
     batch.choices = {k: v for k, v in (batch.choices | choices).items() if v is not None}
@@ -373,7 +390,7 @@ def _post_accounts(db, request, scope: Scope, batch, lines: list[chart.ChartLine
                 Account(
                     company_id=scope.company.id, code=ln.code, name_ar=ln.name_ar, name_en=ln.name_en,
                     type=ln.type, section=ln.section, is_contra=bool(ln.is_contra),
-                    group_name=ln.group_name, parent_code=ln.parent_code,
+                    group_name=ln.group_name, parent_code=ln.parent_code, statement_line=ln.statement_line,
                     source_batch_id=batch.id,
                 )  # fmt: skip
             )
@@ -381,8 +398,10 @@ def _post_accounts(db, request, scope: Scope, batch, lines: list[chart.ChartLine
         old = stored_fields(a)
         if new := chart.changes(ln, old):
             diffs[ln.code] = ({f: old[f] for f in new}, new)
-    if diffs and not replace:
-        raise fail(409, "replace_required", kind="accounts", count=len(diffs))
+    # Giving a line to an account that had none replaces nothing
+    replaced = sum(any(f != "statement_line" or v for f, v in before.items()) for before, _ in diffs.values())
+    if replaced and not replace:
+        raise fail(409, "replace_required", kind="accounts", count=replaced)
     for code, (before, new) in diffs.items():
         for f, v in new.items():
             setattr(existing[code], f, v)

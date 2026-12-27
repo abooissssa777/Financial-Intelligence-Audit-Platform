@@ -72,11 +72,6 @@ export type Summary = {
   row_issue_counts: Record<string, number>; totals: Totals; closing_derived: boolean
   types?: Record<string, number>
 }
-export type OpenAccount = { key: string; code: string; name_ar: string | null; name_en: string | null; suggested: string | null; chosen: string | null }
-export type OpenGroup = {
-  key: string; label: string; type: AccountType | null; count: number; settled: boolean; mixed: boolean
-  chosen: string | null; suggested: string | null; file: string | null; accounts: OpenAccount[]
-}
 export type Batch = {
   id: string; kind: Kind; status: Status; filename: string; sha256: string; sheet: string | null; header_row: number | null
   header_rows: number; mapping: Record<string, number> | null; period_id: string | null; movement_scope: 'month' | 'ytd' | null
@@ -109,7 +104,7 @@ export type TbLine = {
 export type LineInfo = { code: string; block: string; ar: string; en: string }
 export type MappedAccount = {
   id: string; code: string; name_ar: string | null; name_en: string | null; type: AccountType | null; section: string | null
-  group_name: string | null; line: string | null; suggested: string | null; used: boolean; differs: boolean
+  group: string; line: string | null; suggested: string | null; used: boolean; differs: boolean
 }
 export type Mapping = { lines: LineInfo[]; accounts: MappedAccount[] }
 export type YearOptions = { year: string; periods: { kind: 'annual' | 'half' | 'quarter' | 'ytd' | 'month'; number: number; start: string; end: string; missing: string[] }[] }

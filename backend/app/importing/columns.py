@@ -152,6 +152,7 @@ _NAME_ALSO = {"description", "title", "text", "account", "البيان", "بيا
 _TYPE_WORDS = {"type", "class", "classification", "category", "subcategory", "نوع", "النوع", "تصنيف", "التصنيف", "فئه", "الفئه", "طبيعه"}
 _PARENT_WORDS = {"parent", "الاب", "الاعلي", "الرئيسي", "رئيسي", "father", "master", "يتبع", "الاصلي"}
 _GROUP_WORDS = {"group", "مجموعه", "المجموعه"}
+_LINE_TITLES = {"بند القوائم الماليه", "بند القوائم", "statement line", "financial statement line"}
 _LEVEL_WORDS = {"level", "مستوي", "المستوي"}
 # Values that describe the tree or the balance side, not what the account is
 _NOT_A_TYPE = {
@@ -167,6 +168,8 @@ def _role(title: str) -> str | None:
     words = set(title.split())
     if not words or words & _OTHER:
         return None
+    if title in _LINE_TITLES:
+        return "line"
     if title == "internal group":
         return "type"
     for role, terms in (("level", _LEVEL_WORDS), ("type", _TYPE_WORDS), ("parent", _PARENT_WORDS), ("group", _GROUP_WORDS)):
@@ -270,6 +273,8 @@ def _suggest_chart(names: list[str], sample: list[list[str]]) -> dict[str, int]:
     above = [i for i in roles.get("parent", []) if i not in used() and (not lines or cells[i])]
     if above:
         found["parent_code"] = min(above, key=lambda i: (not set(names[i].split()) & _CODE_WORDS, i))
+    if places := roles.get("line"):
+        found["line"] = places[0]
     if levels := [i for i in roles.get("level", []) if not lines or share(i, lambda c: re.search(r"\d|ال", c)) >= 0.8]:
         found["level"] = levels[0]
     return found

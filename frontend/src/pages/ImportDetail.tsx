@@ -2,19 +2,19 @@ import { useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { useLocation, useParams } from 'react-router'
-import { ACCOUNT_TYPES, api, type Batch, type Issue, type Preview, type Row } from '../api'
+import { ACCOUNT_TYPES, api, type Batch, type Issue, type Mapping as LineMapping, type Preview, type Row } from '../api'
 import { useCompany, useResource, useYears } from '../company'
 import { useI18n } from '../i18n'
 import type { Key } from '../messages'
+import { LinePicker } from '../LinePicker'
 import { TotalsTable } from '../TotalsTable'
 import {
   Badge, Button, Card, Check, ErrorNotice, Field, FormModal, Input, Load, Notice, Page, Pager, ReasonField, Select, StatusBadge, Tabs, useAction,
 } from '../ui'
-import { Classify } from './Classify'
 
 const REPEATED = ['total_row', 'label_row', 'summary_account']
 const FIELD_ORDER = [
-  'code', 'code_name', 'name', 'name_ar', 'name_en', 'type', 'group', 'parent_code', 'level', 'opening_debit', 'opening_credit', 'opening_balance',
+  'code', 'code_name', 'name', 'name_ar', 'name_en', 'type', 'group', 'line', 'parent_code', 'level', 'opening_debit', 'opening_credit', 'opening_balance',
   'movement_debit', 'movement_credit', 'closing_debit', 'closing_credit', 'closing_balance',
   'partner', 'balance', 'balance_debit', 'balance_credit',
 ]
@@ -203,6 +203,20 @@ function Columns({ b, p, initial, done }: { b: Batch; p: Preview; initial: Recor
   )
 }
 
+/** The statement line of each account, settled while its chart is imported so nothing is left to link afterwards. */
+function ChartLines({ b, canEdit }: { b: Batch; canEdit: boolean }) {
+  const { t } = useI18n()
+  const { base } = useCompany()
+  const q = useResource<LineMapping>(`/imports/${b.id}/lines`)
+  const save = useAction((lines: Record<string, string>) => api('PUT', `${base}/imports/${b.id}/choices`, { choices: Object.fromEntries(Object.entries(lines).map(([code, line]) => [`l:${code}`, line])) }))
+  return (
+    <section className="space-y-4">
+      <div><h2 className="text-lg font-semibold">{t('nav_lines')}</h2><p className="text-muted max-w-3xl text-sm">{t('lines_import')}</p></div>
+      <Load q={q}>{(m) => m.accounts.length > 0 && <LinePicker m={m} canEdit={canEdit} save={save} />}</Load>
+    </section>
+  )
+}
+
 type Show = 'all' | 'errors' | 'warnings' | 'excluded' | 'corrected'
 const PAGE = 100
 
@@ -238,7 +252,7 @@ function Review({ b, remap }: { b: Batch; remap: () => void }) {
           {[...ACCOUNT_TYPES, 'null' as const].map((k) => s.types![k] && <span key={k} className={k === 'null' ? 'text-warn' : ''}>{t(`type_${k}`)}: <strong className="tabular-nums">{count(s.types![k])}</strong></span>)}
         </Card>
       )}
-      {editable && b.kind === 'chart_of_accounts' && <Classify b={b} />}
+      {b.kind === 'chart_of_accounts' && (editable || b.status === 'submitted') && <ChartLines b={b} canEdit={editable} />}
       {editable && repeated > 0 && (
         <Notice tone="warn">
           <div className="flex flex-wrap items-center justify-between gap-3">

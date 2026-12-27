@@ -8,6 +8,8 @@ import pytest
 from openpyxl import load_workbook
 
 from app.engine import chart, classes
+from app.engine.lines import LINES
+from app.engine.lines import read as read_line
 from app.engine.trial_balance import SourceRow
 from app.importing import templates
 from app.importing.columns import find_header, headers, likely_sheet, suggest
@@ -238,6 +240,9 @@ def test_chart_template_round_trip(world, lang):
     got = {a["code"]: a for a in w.acc("GET", f"{w.path}/accounts")}
     assert (got["1111"]["section"], got["1111"]["parent_code"], got["1111"]["is_contra"]) == ("asset_current", "111", False)
     assert (got["1221"]["section"], got["1221"]["is_contra"]) == ("asset_non_current", True)
+    lines = {a["code"]: a for a in w.acc("GET", f"{w.path}/statement-lines")["accounts"]}
+    assert (lines["1111"]["line"], lines["1221"]["line"], lines["2121"]["line"]) == ("cash", "ppe_depreciation", "customer_advances")
+    assert all(a["line"] for a in lines.values()), "a filled-in template leaves nothing to link"
     assert got["2121"]["section"] == "liability_current" and not any(a["unclassified"] for a in got.values())
     assert w.mgr("GET", f"{w.path}/overview")["unclassified"] == 0
 
@@ -285,6 +290,74 @@ def test_confirming_groups_through_the_api(world):
     december = year(w)[-1]
     t = ready(w, december)
     assert w.acc("GET", f"{w.path}/imports/{t['id']}/groups") == []
+
+
+@pytest.mark.parametrize("lang", ["ar", "en"])
+def test_a_line_chosen_in_the_template_list_wins(world, lang):
+    w = world
+    r = w.acc("GET", f"{w.path}/imports/templates/{KIND}?lang={lang}")
+    wb = load_workbook(io.BytesIO(r.content))
+    options = {c.value for c in wb["_"]["B"] if c.value}
+    assert options == {getattr(x, lang) for x in LINES.values()} and all(read_line(o) for o in options)
+    x = LINES["admin_depreciation"]
+    rows = [("53", [5301, "استهلاك", "Depreciation", None, getattr(x, lang)]), ("53", [5302, "حساب", "Item", None, "???"]), ("53", [5303, "حساب ب", "Item B", None, LINES["cash"].ar])]
+    content = fill(r.content, rows)
+    b = map_file(w.acc, w.path, upload(w.acc, w.path, content, KIND))
+    counts = b["summary"]["row_issue_counts"]
+    assert counts["line_unknown"] == 1 and counts["line_not_allowed"] == 1 and b["summary"]["errors"] == 0
+    got = {a["code"]: a for a in w.acc("GET", f"{w.path}/imports/{b['id']}/lines")["accounts"]}
+    assert got["5301"]["line"] == "admin_depreciation" and got["5302"]["line"] is None and got["5302"]["suggested"] == "admin_expenses"
+
+
+def test_lines_confirmed_during_the_import_leave_nothing_to_link(world):
+    w = world
+    from .workbooks import chart as workbook
+
+    b = map_file(w.acc, w.path, upload(w.acc, w.path, workbook(), KIND))
+    url = f"{w.path}/imports/{b['id']}"
+    accounts = w.acc("GET", f"{url}/lines")["accounts"]
+    assert len(accounts) == 22 and all(a["used"] and a["line"] is None for a in accounts)
+    assert code(w.acc("PUT", f"{url}/choices", 422, json={"choices": {"l:1101": "admin_expenses"}})) == "line_not_allowed"
+    assert code(w.acc("PUT", f"{url}/choices", 422, json={"choices": {"l:0000": "cash"}})) == "line_not_allowed"
+    w.aud("PUT", f"{url}/choices", 403, json={"choices": {"l:1101": "cash"}})
+    choices = {f"l:{a['code']}": a["suggested"] or "other_income_general" for a in accounts}
+    b = w.acc("PUT", f"{url}/choices", json={"choices": choices | {"l:1101": "cash"}})
+    assert not {"section_missing", "type_missing", "class_doubt"} & b["summary"]["row_issue_counts"].keys()
+    assert w.acc("GET", f"{w.path}/statement-lines")["accounts"] == [], "nothing reaches the chart before approval"
+    w.acc("POST", f"{url}/submit")
+    w.mgr("POST", f"{url}/approve", json={})
+    stored = {a["code"]: a for a in w.acc("GET", f"{w.path}/statement-lines")["accounts"]}
+    assert all(a["line"] for a in stored.values()) and stored["1101"]["section"] == "asset_current"
+    assert w.mgr("GET", f"{w.path}/overview")["unclassified"] == 0
+
+
+def test_a_later_import_can_add_lines_without_replacing_anything(world):
+    w = world
+    from .test_flow import post_chart
+    from .workbooks import chart as workbook
+
+    post_chart(w)
+    for line, expect in (("cash", 200), ("prepayments", 409)):
+        b = map_file(w.acc, w.path, upload(w.acc, w.path, workbook(), KIND))
+        url = f"{w.path}/imports/{b['id']}"
+        w.acc("PUT", f"{url}/choices", json={"choices": {"l:1101": line}})
+        w.acc("POST", f"{url}/submit")
+        r = w.mgr("POST", f"{url}/approve", expect, json={"replace": True, "reason": "section"} if expect == 200 else {})
+    assert code(r) == "replace_required"
+    [cash] = [a for a in w.acc("GET", f"{w.path}/statement-lines")["accounts"] if a["code"] == "1101"]
+    assert cash["line"] == "cash"
+
+
+def test_suggestions_come_from_groups_and_neighbours():
+    names = ["بنك الاختبار", "بنك التجربة", "بنك المثال", "حساب 771"]
+    rows = [["Code", "Name", "Type"], *[[f"1103{i:02}", n, "Current assets"] for i, n in enumerate(names)], ["220101", "شخص أول", "Current liabilities"]]
+    got = {a["code"]: a for a in read(rows)[1].placements()}
+    assert got["110303"]["suggested"] == "cash" and got["220101"]["suggested"] is None
+    rows = [["Code", "Name", "Type", "Group"], ["220101", "شخص أول", "Current liabilities", "2201 رواتب مستحقة"], ["110901", "مدى الفرع", "Current assets", ""],
+            ["310", "احتياطي قانوني", "Equity", ""], ["311", "احتياطي عام", "Equity", ""], ["290", "مخصص خسائر ائتمانية", "Current liabilities", ""]]  # fmt: skip
+    got = {a["code"]: a for a in read(rows)[1].placements()}
+    assert [got[c]["suggested"] for c in ("220101", "110901", "310", "311", "290")] == ["accruals", "cash", "statutory_reserve", "other_reserves", "receivables_allowance"]
+    assert got["290"]["differs"] and not got["220101"]["differs"] and got["220101"]["group"] == "2201 رواتب مستحقة"
 
 
 def test_other_file_formats():

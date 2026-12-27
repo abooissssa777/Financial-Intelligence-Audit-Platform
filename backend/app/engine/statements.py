@@ -200,7 +200,7 @@ def comprehensive_income(p: Period, mapping: dict[str, str]) -> list[dict] | Non
     ]
 
 
-EQUITY_COLUMNS = ("capital", "statutory_reserve", "other_comprehensive_reserve", "partners_current", "retained_earnings")
+EQUITY_COLUMNS = ("capital", "statutory_reserve", "other_reserves", "other_comprehensive_reserve", "partners_current", "retained_earnings")
 
 
 def _entries(p: Period, kind: str) -> Decimal:
@@ -210,7 +210,7 @@ def _entries(p: Period, kind: str) -> Decimal:
 def unexplained_equity(p: Period, mapping: dict[str, str]) -> Decimal:
     """Movement recorded directly in retained earnings that nobody has explained yet, credit-positive."""
     d = _change(p, mapping)
-    return -d["retained_earnings"] - d["statutory_reserve"] + sum((_entries(p, k) for k in EQUITY_KINDS), ZERO)
+    return -d["retained_earnings"] - d["statutory_reserve"] - d["other_reserves"] + sum((_entries(p, k) for k in EQUITY_KINDS), ZERO)
 
 
 def changes_in_equity(p: Period, mapping: dict[str, str]) -> dict | None:
@@ -230,7 +230,7 @@ def changes_in_equity(p: Period, mapping: dict[str, str]) -> dict | None:
         ("opening", ("الرصيد في بداية الفترة", "Balance at the start of the period"), opening, "subtotal"),
         ("net_profit", ("صافي ربح (خسارة) الفترة", "Net profit (loss) for the period"), {"retained_earnings": sum(r.values(), ZERO)}, "line"),
         ("other_comprehensive", ("الدخل الشامل الآخر", "Other comprehensive income"), {"other_comprehensive_reserve": -d["other_comprehensive_reserve"]}, "line"),
-        ("to_reserve", ("محول إلى الاحتياطي النظامي", "Transfer to statutory reserve"), {"statutory_reserve": -d["statutory_reserve"], "retained_earnings": d["statutory_reserve"]}, "line"),
+        ("to_reserve", ("محول إلى الاحتياطيات", "Transfer to reserves"), {"statutory_reserve": -d["statutory_reserve"], "other_reserves": -d["other_reserves"], "retained_earnings": d["statutory_reserve"] + d["other_reserves"]}, "line"),
         ("dividends", ("توزيعات أرباح", "Dividends"), {"retained_earnings": -_entries(p, "dividends")}, "line"),
         ("prior_year", ("تسويات سنوات سابقة", "Prior-year adjustments"), {"retained_earnings": -_entries(p, "prior_year")}, "line"),
         ("capitalised", ("أرباح محولة إلى رأس المال", "Profits transferred to capital"), {"capital": capitalised, "retained_earnings": -capitalised}, "line"),

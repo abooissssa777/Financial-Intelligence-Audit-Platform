@@ -60,9 +60,8 @@ def import_file(page, kind, name, content):
         page.locator("label", has_text="الحركة في الملف تغطي").locator("select").select_option("ytd")
     apply.click()
     if kind == "chart_of_accounts":
-        page.get_by_role("button", name="تأكيد التصنيف").click()
-        expect(page.get_by_text("كل الحسابات مصنفة")).to_be_visible(timeout=30_000)
-        shot(page, "3-classes")
+        link(page)
+        shot(page, "3-lines")
     if kind == "trial_balance":
         page.get_by_role("button", name=re.compile("استبعاد 6")).click()
         page.locator("[name=reason]").fill("إجماليات مكررة")
@@ -114,25 +113,23 @@ LINES = {
 }  # fmt: skip
 
 
+def link(page):
+    """Choose the line of every account in the chart being imported: what is clear in one click, the rest one by one."""
+    page.get_by_role("button", name=re.compile("تأكيد الاقتراحات الواضحة")).click()
+    done = page.get_by_text("كل الحسابات مرتبطة")
+    unclear = page.locator("main div", has=page.get_by_role("heading", name=re.compile("حسابات تحتاج إلى نظرك"))).last
+    page.wait_for_timeout(1000)
+    if not done.count():
+        for code, line in LINES.items():
+            choice = page.locator(f'main > section select[aria-label^="{code} "]:visible')
+            if choice.count():
+                choice.first.select_option(line)
+        unclear.get_by_role("button", name=re.compile(r"^تأكيد \(")).click()
+    expect(done).to_be_visible(timeout=30_000)
+
+
 def statements(page):
-    """Confirm where each account is shown, then read the statements and their Excel file."""
-    page.get_by_role("link", name="ربط الحسابات بالقوائم").click()
-    expect(page.locator("main details").first).to_be_visible(timeout=30_000)
-    for closed in page.locator("main details:not([open]) > summary").all()[::-1]:
-        closed.click()
-    for code, line in LINES.items():
-        choice = page.locator(f'select[aria-label^="{code} "]')
-        if choice.input_value() != line:
-            choice.select_option(line)
-    done = page.get_by_text("كل الحسابات التي لها أرصدة مرتبطة")
-    confirm = page.get_by_role("button", name=re.compile(r"^تأكيد \("))
-    for _ in range(40):
-        if done.count():
-            break
-        confirm.first.click()
-        page.wait_for_timeout(500)
-    expect(done).to_be_visible()
-    shot(page, "6-lines")
+    """Nothing is left to link after the chart was approved: read the statements and their Excel file."""
     page.get_by_role("link", name="القوائم المالية", exact=True).first.click()
     total = page.get_by_role("row", name=re.compile("إجمالي الأصول [0-9]")).inner_text().split()[-2:]
     claims = page.get_by_role("row", name=re.compile("إجمالي حقوق الملكية والالتزامات")).inner_text().split()[-2:]

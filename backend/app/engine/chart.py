@@ -10,13 +10,13 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from os.path import commonprefix
 
-from . import classes
+from . import classes, lines
 from .classes import NOTHING, Class
 from .numbers import clean_text, fold
 from .trial_balance import SourceRow, issue
 
-FIELDS = ("code", "code_name", "name_ar", "name_en", "type", "group", "parent_code", "level")
-STORED = ("name_ar", "name_en", "type", "section", "is_contra", "group_name", "parent_code")
+FIELDS = ("code", "code_name", "name_ar", "name_en", "type", "group", "parent_code", "level", "line")
+STORED = ("name_ar", "name_en", "type", "section", "is_contra", "group_name", "parent_code", "statement_line")
 _NO_PARENT = {"", "0", "none", "null", "root", "لا يوجد", "بدون"}  # folded: "-" is blank by then
 _HEADER_WORDS = {"code", "account code", "account no", "account number", "رقم الحساب", "رمز الحساب", "كود الحساب", "الكود", "الرمز"}
 _ORDINALS = {"الاول": 1, "الثاني": 2, "الثالث": 3, "الرابع": 4, "الخامس": 5, "السادس": 6}
@@ -35,6 +35,7 @@ class ChartLine:
     section: str | None = None
     is_contra: bool | None = None
     group_name: str | None = None
+    statement_line: str | None = None
 
     @property
     def name(self) -> str:
@@ -87,12 +88,13 @@ class Chart:
 
     `existing` maps code -> stored fields. `choices` holds what the user confirmed: a class for a code and everything
     under it ("a:12"), for a type wording ("v:bank"), for one of the system's own groups ("g:asset:1104 advances"), or
-    for a run of codes ("p:asset:12"). Only an answer about the account itself can go against the file.
+    for a run of codes ("p:asset:12"). "l:1201" holds the statement line of one account. Only an answer about the account itself can go against the file.
     """
 
     def __init__(self, rows: list[SourceRow], existing: dict[str, dict], mapped: set[str], choices: dict | None = None):
         self.existing, self.mapped = existing, mapped
-        self.choices = {k: c for k, v in (choices or {}).items() if (c := classes.parse(v))}
+        self.chosen_lines = {k[2:]: v for k, v in (choices or {}).items() if k.startswith("l:")}
+        self.choices = {k: c for k, v in (choices or {}).items() if k[:2] != "l:" and (c := classes.parse(v))}
         self.issues: dict[int, list[dict]] = {}
         self.lines: list[ChartLine] = []
         self.cells: dict[int, _Cells] = {}
@@ -309,7 +311,7 @@ class Chart:
                 return c
         return None
 
-    def groups(self) -> list[dict]:
+    def groups(self, limit: int | None = 300) -> list[dict]:
         """Accounts the file leaves open, gathered so that one answer settles a whole group."""
         found: dict[str, dict] = {}
         doubts: list[dict] = []
@@ -358,7 +360,7 @@ class Chart:
                             "suggested": each[ln.code],
                             "chosen": c.key if (c := self.choices.get(f"a:{ln.code}")) else None,
                         }
-                        for ln in accounts[:300]
+                        for ln in accounts[:limit]
                     ],
                 }
             )  # fmt: skip
@@ -371,21 +373,87 @@ class Chart:
             "chosen": chosen.key if chosen else None, "suggested": likely, "mixed": False, "file": base.key, "accounts": [],
         }  # fmt: skip
 
+    # ---- statement lines
+
+    def _line(self, ln: ChartLine) -> str | None:
+        """What the user chose for the account, or else what the file's own column says."""
+        return self.chosen_lines.get(ln.code) or lines.read(self.cells[ln.row_no].v["line"])
+
+    def placements(self) -> list[dict]:
+        """Every account that can carry a balance, under the group a person knows it by, with its line or a likely one."""
+        likely = {
+            a["code"]: a["suggested"] or g["suggested"] for g in self.groups(limit=None) for a in g["accounts"]
+        }  # fmt: skip
+        out = []
+        for ln in self.lines:
+            if not ln.code or ln.code in self.has_children:
+                continue
+            above = self._group_above(ln.code)
+            group = self.cells[ln.row_no].v["group"] or (self._names(above)[0] if above else "")
+            c, _ = self.resolve(ln.code)
+            full = c.fill(classes.parse(likely[ln.code])) if likely.get(ln.code) else c
+            line = self._line(ln) or self.existing.get(ln.code, {}).get("statement_line")
+            if line and not lines.allowed(line, c.type):
+                line = None
+            suggested = None if line else lines.suggest(full.type, full.section, bool(full.contra), " ".join(self._names(ln.code)), group)
+            at = line or suggested
+            out.append({
+                "code": ln.code, "name_ar": ln.name_ar, "name_en": ln.name_en, "type": c.type, "section": c.section, "group": group,
+                "line": line, "suggested": suggested, "differs": bool(at and c.type) and lines.differs(at, c.type, c.section),
+            })  # fmt: skip
+        self._follow_neighbours(out)
+        return out
+
+    def _follow_neighbours(self, accounts: list[dict]) -> None:
+        """A name such as a person's says nothing by itself, but accounts numbered beside it usually do."""
+        near: dict[tuple, Counter] = defaultdict(Counter)
+
+        def around(a: dict):
+            if a["group"]:
+                yield "group", a["group"]
+            for size in range(len(a["code"]) - 1, 2, -1):
+                yield "code", a["code"][:size]
+
+        for a in accounts:
+            if at := a["line"] or a["suggested"]:
+                for key in around(a):
+                    near[key][at] += 1
+        for a in accounts:
+            if a["line"] or a["suggested"]:
+                continue
+            for key in around(a):
+                total = near[key].total()
+                if total < 3:
+                    continue
+                line, count = near[key].most_common(1)[0]
+                if count >= 0.8 * total and lines.allowed(line, a["type"]):
+                    a["suggested"] = line
+                    a["differs"] = bool(a["type"]) and lines.differs(line, a["type"], a["section"])
+                break
+
     # ---- result
 
     def validate(self):
         for ln in self.lines:
             notes, text = self.issues[ln.row_no], self.cells[ln.row_no].v["type"]
             c, source = self.resolve(ln.code) if ln.code else (classes.exact(text, cell=True), None)
-            ln.type, ln.section, ln.is_contra = c.type, c.section, c.contra
+            line = self._line(ln)
+            if line and not lines.allowed(line, c.type):
+                notes.append(issue("line_not_allowed", "warning", "line", value=lines.LINES[line].ar, type=c.type))
+                line = None
+            elif not line and (named := self.cells[ln.row_no].v["line"]):
+                notes.append(issue("line_unknown", "warning", "line", value=named))
+            if line:  # the line says what the file left open
+                c = c.fill(Class(*lines.placed(line)))
+            ln.type, ln.section, ln.is_contra, ln.statement_line = c.type, c.section, c.contra, line
             written = classes.exact(text, cell=True)
-            if ln.code and f"a:{ln.code}" not in self.choices and classes.doubt(self._names(ln.code), c):
+            if ln.code and not line and f"a:{ln.code}" not in self.choices and classes.doubt(self._names(ln.code), c):
                 notes.append(issue("class_doubt", "warning", "type", **{"class": c.key}))
             if not c.type:
                 notes.append(
                     issue("type_unrecognised", "warning", "type", value=text) if text else issue("type_missing", "warning", "type")
                 )
-            elif not c.complete and ln.code not in self.has_children:
+            elif not c.complete and not line and ln.code not in self.has_children:
                 notes.append(issue("section_missing", "warning", "type", type=c.type))
             old = self.existing.get(ln.code)
             if not old and c.type and source and self._written(ln.code).fill(c) != self._written(ln.code):

@@ -68,8 +68,10 @@ Every posted amount links back to its file, sheet, row and cell.
 
 ## How the statements are made
 
-1. **Confirm the line of each account** (*Accounts to statements*). A name and section that settle it give a suggestion;
-   nothing is used until a person confirms it, and statements stay closed while an account with a balance has no line.
+1. **Confirm the line of each account**, while the chart is imported or later in *Accounts to statements*. The name, class,
+   group and neighbouring codes give a suggestion. Clear groups are confirmed in one click and unclear accounts are listed
+   apart. The Excel template carries the line itself. Nothing is used until a person confirms it, and statements stay
+   closed while an account with a balance has no line. Accounts without balances need none.
 2. **Import the customer and supplier balances** (optional): a partner ledger or the template. The total must equal the
    control account in the trial balance. Customers in credit are then shown with liabilities and suppliers in debit with
    assets, never offset.

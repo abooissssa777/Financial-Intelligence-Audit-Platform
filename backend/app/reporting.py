@@ -5,13 +5,15 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .engine import partners
 from .engine import statements as st
-from .engine.lines import LINES, differs, suggest
+from .engine.chart import STORED, Chart
+from .engine.lines import LINES, differs
 from .engine.numbers import fold, money
+from .engine.trial_balance import SourceRow
 from .models import (
     Account,
     Company,
@@ -66,8 +68,26 @@ def _issue(code: str, severity: str = "warning", **params) -> dict:
     return {"code": code, "severity": severity, "field": None, "params": params}
 
 
-def suggested_line(a: Account) -> str | None:
-    return suggest(a.type, a.section, a.is_contra, f"{a.name_ar or ''} {a.name_en or ''}", a.group_name or "")
+def used_accounts(db: Session, company_id: uuid.UUID) -> set[uuid.UUID] | None:
+    """Accounts with a balance or movement in any approved trial balance, or None before the first one."""
+    if not db.scalar(select(TrialBalance.id).where(TrialBalance.company_id == company_id, TrialBalance.is_active).limit(1)):
+        return None
+    amounts = [getattr(TrialBalanceLine, f"{g}_{s}") for g in ("opening", "movement", "closing") for s in ("debit", "credit")]
+    carried = select(TrialBalanceLine.account_id).join(TrialBalance, TrialBalance.id == TrialBalanceLine.trial_balance_id).where(
+        TrialBalance.company_id == company_id, TrialBalance.is_active, or_(*(func.coalesce(a, 0) != 0 for a in amounts)),
+    )  # fmt: skip
+    return set(db.scalars(carried))
+
+
+def placements(accounts: list[Account]) -> list[dict]:
+    """The stored chart read the way an imported one is, so both propose the same lines."""
+    rows = [
+        SourceRow(n, {"code": a.code, "name_ar": a.name_ar, "name_en": a.name_en, "group": a.group_name}, raw=[a.code, a.name_ar or a.name_en])
+        for n, a in enumerate(accounts)
+    ]  # fmt: skip
+    ids = {a.code: a.id for a in accounts}
+    chart_ = Chart(rows, {a.code: {f: getattr(a, f) for f in STORED} for a in accounts}, {"code", "name_ar", "name_en", "group"})
+    return [p | {"id": ids[p["code"]]} for p in chart_.placements()]
 
 
 def is_suspense(a: Account) -> bool:

@@ -227,12 +227,26 @@ def test_statements_wait_for_confirmed_lines(books):
     accounts = w.acc("GET", f"{w.path}/statement-lines")["accounts"]
     wear, bank = (next(a for a in accounts if a["code"] == c) for c in ("1502", "1102"))
     assert wear["line"] is None and wear["suggested"] == "ppe_depreciation"
-    assert bank["suggested"] is None  # this chart does not say current or non-current, so nothing is guessed
+    assert bank["suggested"] == "cash" and bank["section"] is None
     assert code(w.acc("PUT", f"{w.path}/statement-lines", 422, json={"lines": {bank["id"]: "admin_expenses"}})) == "line_not_allowed"
     assert code(w.aud("PUT", f"{w.path}/statement-lines", 403, json={"lines": {bank["id"]: "cash"}})) == "forbidden"
     confirm_lines(w, **CHOICES)
     assert not report(w.exe, w)["blocked"]
     assert any(e["action"] == "account.map" for e in w.aud("GET", f"{w.path}/audit-log"))
+
+
+def test_accounts_without_balances_hold_nothing_up(books):
+    w = books
+    # An account nobody has used, without a type
+    w.acc("POST", f"{w.path}/accounts", 201, json={"code": "9999", "name_ar": "حساب غير مستخدم"})
+    [idle] = [a for a in w.acc("GET", f"{w.path}/statement-lines")["accounts"] if a["code"] == "9999"]
+    assert not idle["used"]
+    confirm_lines(w, **CHOICES)
+    assert w.mgr("GET", f"{w.path}/overview")["unclassified"] == 0 and not report(w.exe, w)["blocked"]
+    # Its line also says its type
+    w.acc("PUT", f"{w.path}/statement-lines", json={"lines": {idle["id"]: "inventory_allowance"}})
+    [now] = [a for a in w.acc("GET", f"{w.path}/accounts") if a["code"] == "9999"]
+    assert (now["type"], now["section"], now["is_contra"]) == ("asset", "asset_current", True)
 
 
 def test_annual_statements_agree_with_the_ledger(books):

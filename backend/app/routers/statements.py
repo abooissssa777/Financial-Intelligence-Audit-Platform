@@ -8,13 +8,14 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit
 from ..db import get_db
 from ..engine import partners
-from ..engine.lines import LINES, allowed, differs
+from ..engine.classes import Class
+from ..engine.lines import LINES, allowed, line_list, placed
 from ..engine.numbers import money
 from ..errors import fail
 from ..models import (
@@ -22,11 +23,9 @@ from ..models import (
     FiscalYear,
     PartnerPlacement,
     StatementEntry,
-    TrialBalance,
-    TrialBalanceLine,
     User,
 )
-from ..reporting import Books, build, entry_out, suggested_line
+from ..reporting import Books, build, entry_out, placements, used_accounts
 from ..security import Scope, in_company
 from ..statement_file import workbook
 
@@ -63,29 +62,8 @@ class ReasonIn(BaseModel):
 def statement_lines(s: Scope = Depends(in_company("read")), db: Session = Depends(get_db)):
     """Every account that can carry an amount, with its confirmed line or a suggestion."""
     accounts = list(db.scalars(select(Account).where(Account.company_id == s.company.id).order_by(Account.code)))
-    above = {a.parent_code for a in accounts}
-    carried = select(TrialBalanceLine.account_id).join(TrialBalance, TrialBalance.id == TrialBalanceLine.trial_balance_id).where(
-        TrialBalance.company_id == s.company.id, TrialBalance.is_active,
-        (func.coalesce(TrialBalanceLine.opening_debit, 0) != 0) | (func.coalesce(TrialBalanceLine.opening_credit, 0) != 0)
-        | (func.coalesce(TrialBalanceLine.movement_debit, 0) != 0) | (func.coalesce(TrialBalanceLine.movement_credit, 0) != 0)
-        | (TrialBalanceLine.closing_debit != 0) | (TrialBalanceLine.closing_credit != 0),
-    )  # fmt: skip
-    used = set(db.scalars(carried))
-    out = []
-    for a in accounts:
-        if a.code in above and a.id not in used:
-            continue
-        suggestion = None if a.statement_line else suggested_line(a)
-        line = a.statement_line or suggestion
-        out.append({
-            "id": a.id, "code": a.code, "name_ar": a.name_ar, "name_en": a.name_en, "type": a.type, "section": a.section,
-            "group_name": a.group_name, "line": a.statement_line, "suggested": suggestion, "used": a.id in used,
-            "differs": bool(line) and differs(line, a.type, a.section),
-        })  # fmt: skip
-    return {
-        "lines": [{"code": x.code, "block": x.block, "ar": x.ar, "en": x.en} for x in LINES.values()],
-        "accounts": out,
-    }
+    used = used_accounts(db, s.company.id) or set()
+    return {"lines": line_list(), "accounts": [p | {"used": p["id"] in used} for p in placements(accounts)]}
 
 
 @router.put("/statement-lines")
@@ -98,21 +76,28 @@ def set_lines(
     }
     if len(found) != len(body.lines):
         raise fail(404, "not_found")
-    changed = []
+    changed, classed = [], []
     for i, line in body.lines.items():
         a = found[i]
         if line is not None and not allowed(line, a.type):
             raise fail(422, "line_not_allowed", code=a.code)
         if a.statement_line != line:
             changed.append((a, a.statement_line, line))
+        now = Class(a.type, a.section, a.is_contra or None)
+        if line and (full := now.fill(Class(*placed(line)))) != now:  # the line says what the chart left open
+            classed.append((a, now.key, full))
+    log = lambda action, before, after: audit.record(
+        db, request, action, "account", None, user_id=s.user.id, company_id=s.company.id, before=before, after=after,
+    )  # fmt: skip
     if changed:
-        audit.record(
-            db, request, "account.map", "account", None, user_id=s.user.id, company_id=s.company.id,
-            before={a.code: old for a, old, _ in changed}, after={a.code: new for a, _, new in changed},
-        )  # fmt: skip
-        for a, _, line in changed:
-            a.statement_line = line
-        db.commit()
+        log("account.map", {a.code: old for a, old, _ in changed}, {a.code: new for a, _, new in changed})
+    if classed:
+        log("account.classify", {a.code: old for a, old, _ in classed}, {a.code: c.key for a, _, c in classed})
+    for a, _, line in changed:
+        a.statement_line = line
+    for a, _, c in classed:
+        a.type, a.section, a.is_contra = c.type, c.section, bool(c.contra)
+    db.commit()
     return {"changed": len(changed)}
 
 

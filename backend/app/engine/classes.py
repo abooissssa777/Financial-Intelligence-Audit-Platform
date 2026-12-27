@@ -168,7 +168,7 @@ _DOUBTS = [
     (re.compile(r"^مخصص .*(ائتمان|مشكوك)|(allowance|provision) for .*(doubtful|credit loss|bad debt)"), "liability", "asset_current_contra"),
     (re.compile(r"مجمع (?:\w+ )?(?:استهلاك|اهلاك|اطفاء)|accumulated (depreciation|amorti[sz]ation)"), "liability", "asset_non_current_contra"),
     (re.compile(r"(مخصص|مكافاه|منافع|تعويض).*نهايه.*خدمه|end of service (benefit|provision)"), "liability_current", "liability_non_current"),
-    (re.compile(r"جزء متداول|current portion"), "liability_non_current", "liability_current"),
+    (re.compile(r"جزء متداول|(?<!non )current portion"), "liability_non_current", "liability_current"),
     (re.compile(r"فائده|فوائد|تكاليف تمويل|\binterest\b|finance cost"), "expense_other", "expense_finance"),
 ]  # fmt: skip
 

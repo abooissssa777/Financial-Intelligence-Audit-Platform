@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload, undefer
 from .. import audit
 from ..config import get_settings
 from ..db import get_db
+from ..engine.lines import line_list
 from ..errors import fail
 from ..importing import columns, service, templates
 from ..models import (
@@ -24,6 +25,7 @@ from ..models import (
     TrialBalance,
     User,
 )
+from ..reporting import used_accounts
 from ..security import Scope, in_company
 
 router = APIRouter(prefix="/api/companies/{company_id}/imports", tags=["imports"])
@@ -47,7 +49,7 @@ class CorrectionIn(BaseModel):
 
 
 class ExcludeIn(BaseModel):
-    row_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
+    row_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20_000)
     issue_codes: list[Literal["total_row", "label_row", "summary_account"]] = []
     excluded: bool
     reason: str = Reason
@@ -275,6 +277,19 @@ def correct_row(
 @router.get("/{batch_id}/groups")
 def groups(batch_id: uuid.UUID, s: Scope = Depends(in_company("read_imports")), db: Session = Depends(get_db)):
     return service.open_groups(db, s.company, service.get_batch(db, s, batch_id))
+
+
+@router.get("/{batch_id}/lines")
+def statement_lines(batch_id: uuid.UUID, s: Scope = Depends(in_company("read_imports")), db: Session = Depends(get_db)):
+    """Where each account of an imported chart would be shown: confirmed, or a suggestion."""
+    batch = service.get_batch(db, s, batch_id)
+    accounts = service.statement_lines(db, s.company, batch)
+    used = used_accounts(db, s.company.id)
+    codes = used and set(db.scalars(select(Account.code).where(Account.company_id == s.company.id, Account.id.in_(used))))
+    return {
+        "lines": line_list(),
+        "accounts": [a | {"id": a["code"], "used": codes is None or a["code"] in codes} for a in accounts],
+    }
 
 
 @router.put("/{batch_id}/choices")
