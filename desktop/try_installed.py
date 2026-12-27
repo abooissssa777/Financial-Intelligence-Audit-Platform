@@ -384,6 +384,8 @@ class Window:
             print(self.error)
             raise
         self.page = self.browser.contexts[0].pages[0]
+        # Playwright takes every download for itself; the program has to show its own save window, as it does for a person
+        self.browser.new_browser_cdp_session().send("Browser.setDownloadBehavior", {"behavior": "default"})
         self.page.wait_for_url("http://127.0.0.1:*/**", timeout=180_000)
         print(f"ready in {time.monotonic() - self.started:.1f} s")
 
