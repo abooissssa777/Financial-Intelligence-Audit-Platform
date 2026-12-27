@@ -5,16 +5,16 @@ import { useI18n } from '../i18n'
 import { TotalsTable } from '../TotalsTable'
 import { Card, Empty, Load, Page } from '../ui'
 
-type Data = { accounts: number; unclassified: number; waiting: number; drafts: number; latest: TrialBalance | null; covered_periods: string[] }
+export type Status = { accounts: number; unclassified: number; waiting: number; drafts: number; latest: TrialBalance | null; covered_periods: string[] }
 
 export function Overview() {
   const { t, name, count, date, hijri } = useI18n()
   const { company } = useCompany()
-  const q = useResource<Data>('/overview')
+  const q = useResource<Status>('/overview')
   const years = useYears()
   const seesImports = company.role !== 'executive'
   return (
-    <Page title={name(company)} sub={`${company.code} · ${company.currency}`}>
+    <Page title={t('nav_overview')} sub={`${name(company)} · ${company.currency}`}>
       <Load q={q}>
         {(d) => (
           <>

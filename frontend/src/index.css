@@ -1,17 +1,25 @@
 @import 'tailwindcss';
 
-@theme {
+@theme static {
   --font-sans: 'IBM Plex Sans Arabic', system-ui, sans-serif;
-  --color-paper: #f5f7f5;
-  --color-ink: #17231f;
-  --color-muted: #5b6b65;
-  --color-rule: #dbe2de;
-  --color-palm: #0f5c4a;
-  --color-palm-soft: #e3efea;
-  --color-warn: #8a5300;
-  --color-warn-soft: #fdf1da;
+  --color-paper: #f3f6f4;
+  --color-ink: #14231e;
+  --color-muted: #5a6b64;
+  --color-rule: #dde4e0;
+  --color-palm: #0b6a51;
+  --color-palm-deep: #0a3b2f;
+  --color-palm-soft: #e4f1ec;
+  --color-warn: #865000;
+  --color-warn-soft: #fdf2dc;
   --color-bad: #a82a22;
   --color-bad-soft: #fbe9e7;
+  /* Chart colours, checked for colour-blind separation and contrast on white. Order matters. */
+  --color-chart-1: #007f5f;
+  --color-chart-2: #b97a10;
+  --color-chart-3: #3b78c9;
+  --color-chart-down: #c2560f;
+  --color-chart-past: #b3c1ba;
+  --shadow-card: 0 1px 2px rgb(20 35 30 / 0.05), 0 4px 14px -8px rgb(20 35 30 / 0.14);
 }
 
 body {
@@ -20,8 +28,23 @@ body {
   font-size: 15px;
 }
 button:not(:disabled),
-[role='button'] {
+[role='button'],
+summary {
   cursor: pointer;
+}
+select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%237b8b84' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-size: 1.1rem;
+  background-position: right 0.6rem center;
+  padding-inline-end: 2rem !important;
+}
+[dir='rtl'] select {
+  background-position: left 0.6rem center;
+}
+summary::-webkit-details-marker {
+  display: none;
 }
 :focus-visible {
   outline: 2px solid var(--color-palm);
@@ -33,20 +56,63 @@ button:not(:disabled),
     @apply w-full text-sm;
   }
   .ledger th {
-    @apply text-muted border-rule border-b px-3 py-2 text-start font-medium whitespace-nowrap;
+    @apply text-muted border-rule bg-paper/70 border-y px-4 py-2.5 text-start text-[13px] font-medium whitespace-nowrap;
   }
   .ledger td {
-    @apply border-rule/70 border-b px-3 py-2 align-top;
+    @apply border-rule/60 border-b px-4 py-2.5 align-top;
+  }
+  .ledger tbody tr:last-child td {
+    @apply border-b-0;
   }
   .ledger tbody tr:hover {
-    @apply bg-paper;
+    @apply bg-palm-soft/35;
   }
   .ledger .amount {
-    @apply text-end whitespace-nowrap tabular-nums;
+    /* Right in both languages: digits run left to right, so units stay under units */
+    @apply text-right whitespace-nowrap tabular-nums;
   }
   /* The accountant's closing rule: single line above, double line below */
   .ledger tfoot td {
     @apply border-ink border-t font-semibold;
     border-bottom: 3px double var(--color-ink);
+  }
+
+  /* A printed statement: its own rhythm of headings, lines and closing rules */
+  .statement td {
+    @apply border-rule/40 px-5 py-2;
+  }
+  .statement .is-heading td {
+    @apply text-palm bg-palm-soft/50 border-b-0 pt-3 text-[15px] font-semibold;
+  }
+  .statement .is-line td:first-child,
+  .statement .is-warning td:first-child {
+    @apply ps-9;
+  }
+  .statement .is-subtotal td,
+  .statement .is-total td {
+    @apply border-b-0 align-bottom font-semibold;
+  }
+  .statement .is-total td {
+    @apply bg-paper/80;
+  }
+  .statement .is-subtotal .amount span,
+  .statement .is-total .amount span {
+    @apply border-ink inline-block min-w-24 border-t pt-1;
+  }
+  .statement .is-total .amount span {
+    border-bottom: 3px double var(--color-ink);
+  }
+  .statement .is-warning td {
+    @apply text-warn;
+  }
+}
+
+@media print {
+  aside,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: white;
   }
 }

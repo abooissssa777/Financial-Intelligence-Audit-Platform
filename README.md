@@ -1,8 +1,8 @@
 # Financial Intelligence & Audit Platform
 
 Bilingual (Arabic and English) platform that turns accounting data into validated, traceable figures.
-**Built**: database, sign-in and roles, Excel/CSV import, chart of accounts and trial balance validation, account mapping
-and financial statements. The Odoo link, ratios, audit tests and the AI analyst come in later phases.
+**Built**: database, sign-in and roles, Excel/CSV import, chart of accounts and trial balance validation, account mapping,
+financial statements, financial analysis and a dashboard. The Odoo link, budgets, audit tests and the AI analyst come in later phases.
 
 ## On one Windows computer
 
@@ -84,6 +84,22 @@ Financial position compares with the previous year end (IAS 34) or, by choice, t
 the same period last year. Every figure opens to its accounts and the source row in the file. Cash flows use the indirect
 method and must end at the cash balance. The rules are in `backend/app/engine/statements.py`, the lines in `lines.py`,
 the results in [docs/statements-test-report.md](docs/statements-test-report.md).
+
+## How the analysis is made
+
+The dashboard and the analysis page read the same posted balances as the statements, and compare with the same period last
+year. `backend/app/engine/analysis.py` holds every formula, its reading, its risk and its limits in both languages.
+
+- **Ratios**: each shows the formula as applied, both periods, the amounts it is made of (each opens to its accounts and
+  source rows), what to watch and what the data cannot say. One that has no meaning is not calculated, with the reason.
+- **Method**, chosen on the page: averages of the start and end of the period or closing balances, and whether returns and
+  turnovers of part of a year are put on a yearly basis (H1 x 2). Days outstanding use the days of the period itself.
+- **Status** compares the company with itself: a change over 10% is an improvement or a decline, and a crossed limit (a loss,
+  current liabilities above current assets) needs attention. There is no industry benchmark.
+- **Debt to equity** and the **debt ratio** use total liabilities; borrowings to equity uses loans and leases only.
+- **Months** appear only when their own trial balances are posted. They are never estimated from a longer period.
+
+Results are in [docs/analysis-test-report.md](docs/analysis-test-report.md).
 
 ## Layout
 

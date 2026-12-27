@@ -117,12 +117,40 @@ export type DetailAccount = {
   id: string; code: string; name_ar: string | null; name_en: string | null; line: string; values: (string | null)[]; start: string | null
   batch_id: string | null; source_row_id: string | null; differs: boolean
 }
+type Text = { ar: string; en: string }
+export type Unit = 'times' | 'percent' | 'days' | 'amount'
+export type Basis = 'flow' | 'end' | 'average'
+export type Measured = Text & { key: string; basis: Basis; lines: string[]; values: (string | null)[] }
+export type Headline = Measured & { change: string | null; change_pct: string | null }
+export type Ratio = Text & {
+  key: string; group: string; unit: Unit; formula: Text; values: (string | null)[]; change: string | null; change_pct: string | null
+  status: 'alarm' | 'worse' | 'better' | 'steady' | 'neutral' | 'none'; reading: (Text & { value: string }) | null; risk: Text
+  limits: (Text & { code: string })[]; parts: Measured[]
+}
+export type ComparedRow = Text & {
+  key: string; kind: StatementRow['kind']; lines: string[]; values: (string | null)[]; change: string | null; change_pct: string | null; shares: (string | null)[]
+}
+type TrendValues = Record<'revenue' | 'gross_profit' | 'operating_profit' | 'net_profit', string> | null
+type AnalysisHead = {
+  start: string; end: string; compare_start: string; compare_end: string; currency: string; final: boolean; issues: Issue[]; average: boolean; annualise: boolean
+}
+export type AnalysisData = {
+  blocked: false; compared: boolean; months: number; groups: (Text & { key: string })[]; headline: Headline[]; ratios: Ratio[]
+  tables: { profit: ComparedRow[]; position: ComparedRow[] }
+  bridge: { before: string; now: string; steps: (Text & { key: string; effect: string; lines: string[] })[] } | null
+  movers: { id: string; code: string; name_ar: string | null; name_en: string | null; line: string; values: string[]; effect: string }[]
+  cash: Record<'cash_start' | 'net_operating' | 'net_investing' | 'net_financing' | 'cash_end', string> | null
+  partners: { kind: 'customer_balances' | 'supplier_balances'; count: number; total: string; top_share: string; top: { name: string; amount: string; share: string }[] }[]
+  trend: { year: string; earlier_year: string | null; known: number; months: { number: number; end: string; values: TrendValues; earlier: TrendValues }[] }
+}
+export type Analysis = AnalysisHead & (AnalysisData | { blocked: true; unmapped: Unmapped[] })
+export type Unmapped = { code: string } & Pick<Account, 'name_ar' | 'name_en'>
 export type Entry = {
   id: string; kind: 'reclass' | 'dividends' | 'prior_year' | 'capitalised'; as_of: string; amount: string; from_line: string | null; to_line: string | null
   reason: string; created_by?: string; created_at?: string; cancelled_at?: string | null
 }
 type ReportHead = { start: string; end: string; year_start: string; currency: string; compare: 'year_end' | 'last_year'; compare_day: string; final: boolean; issues: Issue[] }
-export type Statements = ReportHead & ({ blocked: true; unmapped: ({ code: string } & Pick<Account, 'name_ar' | 'name_en'>)[] } | {
+export type Statements = ReportHead & ({ blocked: true; unmapped: Unmapped[] } | {
   blocked: false
   statements: Record<'position' | 'profit' | 'comprehensive' | 'cash_flows', StatementTable> & { equity: { columns: Column[]; tables: (EquityTable | null)[] } }
   accounts: DetailAccount[]; entries: Entry[]

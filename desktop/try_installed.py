@@ -102,6 +102,7 @@ def work(page):
     check_books(page)
     shot(page, "5-trial-balance")
     statements(page)
+    analysis(page)
 
 
 # What a person chooses where the program does not guess. The accounts are those of the fictional trial balance.
@@ -136,6 +137,7 @@ def statements(page):
     assert total == claims, (total, claims)
     shot(page, "7-financial-position")
     page.get_by_role("button", name="الربح أو الخسارة").click()
+    page.get_by_role("button", name="إظهار الهللات").click()
     expect(page.get_by_text(NET_PROFIT).last).to_be_visible()
     shot(page, "8-profit-or-loss")
     data = page.evaluate(
@@ -145,8 +147,26 @@ def statements(page):
     assert "قائمة المركز المالي" in {r[0] for r in load_workbook(io.BytesIO(bytes(data))).worksheets[0].iter_rows(values_only=True)}
 
 
+def analysis(page):
+    """The dashboard and the ratios of the same figures. 661,234.55 of operating profit over 84,000 of finance costs is 7.87."""
+    page.get_by_role("link", name="لوحة المؤشرات").click()
+    expect(page.get_by_text("ما الذي غيّر صافي الربح؟")).to_be_visible(timeout=30_000)
+    shot(page, "9-dashboard")
+    page.get_by_role("button", name=re.compile("صافي الربح")).first.click()
+    expect(page.get_by_role("dialog").get_by_text(f"({NET_PROFIT})")).to_be_visible(timeout=30_000)
+    page.get_by_role("button", name="إغلاق").click()
+    page.get_by_role("link", name="التحليل المالي").first.click()
+    expect(page.locator("summary", has_text="تغطية تكاليف التمويل").get_by_text("7.87 مرة", exact=True)).to_be_visible(timeout=30_000)
+    shot(page, "10-analysis")
+    data = page.evaluate(
+        "async (url) => [...new Uint8Array(await (await fetch(url)).arrayBuffer())]",
+        page.get_by_role("link", name="تنزيل Excel").get_attribute("href"),
+    )
+    assert "النسب المالية" in load_workbook(io.BytesIO(bytes(data))).sheetnames
+
+
 def check_books(page):
-    page.get_by_role("link", name="نظرة عامة").click()
+    page.get_by_role("link", name="حالة البيانات").click()
     expect(page.get_by_text(CLOSING).first).to_be_visible(timeout=30_000)
 
 

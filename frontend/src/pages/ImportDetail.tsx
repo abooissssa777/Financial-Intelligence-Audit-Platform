@@ -9,7 +9,7 @@ import type { Key } from '../messages'
 import { LinePicker } from '../LinePicker'
 import { TotalsTable } from '../TotalsTable'
 import {
-  Badge, Button, Card, Check, ErrorNotice, Field, FormModal, Input, Load, Notice, Page, Pager, ReasonField, Select, StatusBadge, Tabs, useAction,
+  Badge, Button, Card, Check, ErrorNotice, Field, FormModal, Input, linkLook, Load, Notice, Page, Pager, ReasonField, Select, StatusBadge, Tabs, useAction,
 } from '../ui'
 
 const REPEATED = ['total_row', 'label_row', 'summary_account']
@@ -45,7 +45,7 @@ export function ImportDetail() {
           <Page
             title={b.filename}
             sub={<span className="flex flex-wrap items-center gap-2">{t(`kind_${b.kind}`)} <StatusBadge status={b.status} /></span>}
-            actions={<a className="border-rule hover:bg-paper inline-flex items-center gap-2 rounded-md border bg-white px-4 py-2 text-sm font-medium" href={`/api${base}/imports/${b.id}/file`}><Download className="size-4" />{t('download_original')}</a>}
+            actions={<a className={linkLook.plain} href={`/api${base}/imports/${b.id}/file`}><Download className="size-4" />{t('download_original')}</a>}
           >
             {(b.status === 'uploaded' || b.status === 'draft' || b.status === 'submitted') && (
               <ol className="flex flex-wrap gap-x-6 gap-y-1 text-sm">

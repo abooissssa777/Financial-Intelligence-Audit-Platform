@@ -1,0 +1,262 @@
+import { AlertTriangle, ArrowLeft, Check } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router'
+import type { Analysis, AnalysisData, Headline } from '../api'
+import { ChartCard, Columns, type Series, Split, Waterfall } from '../charts'
+import { useResource, useYears } from '../company'
+import { Drill, type Drilled } from '../Drill'
+import { useI18n } from '../i18n'
+import type { Key } from '../messages'
+import { type PeriodOption, PeriodPage } from '../period'
+import { Growth, RatioStatus } from '../trend'
+import { Card, linkLook, Load } from '../ui'
+import type { Status } from './Overview'
+import { Blocked } from './Statements'
+
+type Data = Extract<Analysis, { blocked: false }>
+const LEAD = ['revenue', 'gross_profit', 'operating_expenses', 'net_profit']
+const REST = ['cost_of_sales', 'ebitda', 'cash', 'working_capital', 'assets', 'liabilities', 'equity']
+const GOOD: Record<string, 'up' | 'down'> = {
+  revenue: 'up', gross_profit: 'up', operating_expenses: 'down', net_profit: 'up', ebitda: 'up', cash: 'up', working_capital: 'up', equity: 'up',
+}
+const RATIOS = ['current_ratio', 'quick_ratio', 'gross_margin', 'operating_margin', 'net_margin', 'roa', 'roe', 'dio', 'dso', 'dpo', 'debt_ratio', 'interest_coverage']
+const NOW = 'var(--color-chart-1)', PAST = 'var(--color-chart-past)'
+
+export function Dashboard() {
+  const { t } = useI18n()
+  return (
+    <PeriodPage
+      title={t('nav_dashboard')} none={<FirstSteps />}
+      actions={() => <><Link className={linkLook.plain} to="/statements">{t('nav_statements')}</Link><Link className={linkLook.main} to="/analysis">{t('nav_analysis')}</Link></>}
+    >
+      {(p) => <Period key={p.start + p.end} period={p} />}
+    </PeriodPage>
+  )
+}
+
+/** Before the first figures: what is done and what comes next. */
+function FirstSteps() {
+  const { t } = useI18n()
+  const q = useResource<Status>('/overview')
+  const years = useYears()
+  return (
+    <Load q={q}>
+      {(d) => {
+        const steps: [Key, Key, string, boolean][] = [
+          ['step_year', 'step_year_hint', '/periods', !!years.data?.length],
+          ['step_chart', 'step_chart_hint', '/accounts', d.accounts > 0],
+          ['step_tb', 'step_tb_hint', '/imports', !!d.latest],
+        ]
+        const next = steps.findIndex((s) => !s[3])
+        return (
+          <Card className="mx-auto max-w-2xl p-6">
+            <h2 className="text-lg font-semibold">{t('start_title')}</h2>
+            <p className="text-muted mt-1 text-sm">{t('start_hint')}</p>
+            <ol className="mt-5 space-y-3">
+              {steps.map(([title, hint, to, done], i) => (
+                <li key={title} className={`flex items-center gap-4 rounded-xl border p-4 ${i === next ? 'border-palm/40 bg-palm-soft/40' : 'border-rule'}`}>
+                  <Number n={i + 1} done={done} />
+                  <div className="flex-1"><p className="font-medium">{t(title)}</p><p className="text-muted text-sm">{t(hint)}</p></div>
+                  {i === next && <Link className={linkLook.main} to={to}>{t('go')}</Link>}
+                </li>
+              ))}
+            </ol>
+          </Card>
+        )
+      }}
+    </Load>
+  )
+}
+
+function Number({ n, done }: { n: number; done: boolean }) {
+  const { count, t } = useI18n()
+  return <span className={`grid size-8 shrink-0 place-items-center rounded-full text-sm font-semibold ${done ? 'bg-palm text-white' : 'border-rule bg-white border'}`}>{done ? <Check className="size-4" aria-label={t('step_done')} /> : count(n)}</span>
+}
+
+function Period({ period }: { period: PeriodOption }) {
+  const q = useResource<Analysis>(`/analysis?start=${period.start}&end=${period.end}`)
+  return <Load q={q}>{(r) => (r.blocked ? <Blocked unmapped={r.unmapped} /> : <Figures d={r} />)}</Load>
+}
+
+function Figures({ d }: { d: Data }) {
+  const { t, lang, date, count, share } = useI18n()
+  const [open, setOpen] = useState<Drilled | null>(null)
+  const head = (k: string) => d.headline.find((h) => h.key === k)!
+  const points = d.issues.filter((i) => i.severity !== 'info').length
+  const now: Series = { name: t('current'), colour: NOW }, past: Series = { name: t('last_year'), colour: PAST }
+  const series = d.compared ? [now, past] : [now]
+  const legend = d.compared ? series.map((s): [string, string] => [s.name, s.colour]) : undefined
+  const results = ['revenue', 'cost_of_sales', 'gross_profit', 'operating_expenses', 'net_profit'].map(head)
+  const table = { head: [t('line'), t('current'), t('last_year')], rows: results.map((h) => [h[lang], h.values[0], h.values[1]]) }
+  return (
+    <>
+      <p className="text-muted text-sm">{t('span', { start: date(d.start), end: date(d.end) })}{d.compared && <> · {t('against', { start: date(d.compare_start), end: date(d.compare_end) })}</>} · {t('st_currency', { currency: d.currency })}</p>
+      {points > 0 && (
+        <Link to="/statements" className="border-warn/20 bg-warn-soft text-warn flex items-center gap-3 rounded-xl border px-4 py-3 text-sm hover:underline">
+          <AlertTriangle className="size-4.5 shrink-0" aria-hidden /><span className="flex-1">{t('draft_points', { count: points })}</span><ArrowLeft className="size-4 ltr:rotate-180" aria-hidden />
+        </Link>
+      )}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">{LEAD.map((k) => <Lead key={k} h={head(k)} open={setOpen} />)}</div>
+      <Card className="grid grid-cols-2 overflow-hidden sm:grid-cols-4 xl:grid-cols-7">
+        {REST.map((k) => {
+          const h = head(k)
+          return (
+            <button key={k} type="button" className="border-rule/70 hover:bg-palm-soft/40 -me-px -mb-px border-e border-b px-4 py-3.5 text-start" onClick={() => setOpen(h)}>
+              <span className="text-muted block min-h-10 text-[13px] leading-snug">{h[lang]}</span>
+              <Amount h={h} className="my-0.5 block text-lg font-semibold" />
+              <Growth change={h.change} pct={h.change_pct} good={GOOD[k]} />
+            </button>
+          )
+        })}
+      </Card>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <ChartCard title={t('chart_results')} sub={t(d.compared ? 'chart_results_sub' : 'no_comparative_long')} legend={legend} table={table}>
+          <Columns labels height={280} series={series} items={results.map((h) => ({ label: h[lang], values: h.values.slice(0, series.length) }))} />
+        </ChartCard>
+        <Moved d={d} />
+        <Structure d={d} />
+        <Cash d={d} />
+      </div>
+      <Trend d={d} />
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <KeyRatios d={d} />
+        {d.partners.length > 0 && <div className="space-y-4">{d.partners.map((p) => (
+          <Card key={p.kind} className="p-5">
+            <h2 className="font-semibold">{t(`top_${p.kind}`)}</h2>
+            <p className="text-muted mt-0.5 text-[13px]">{t('top_share', { top: count(p.top.length), count: p.count, share: share(p.top_share) })}</p>
+            <Ranked rows={p.top.map((x) => ({ name: x.name, amount: x.amount, share: x.share }))} />
+          </Card>
+        ))}</div>}
+      </div>
+      {open && <Drill start={d.start} end={d.end} of={open} onClose={() => setOpen(null)} />}
+    </>
+  )
+}
+
+function Amount({ h, className }: { h: Headline; className?: string }) {
+  const { t, compact, fig } = useI18n()
+  const v = h.values[0]
+  return <span className={className} title={v ? fig(v) : undefined}>{v === null ? t('not_available') : compact(v)}</span>
+}
+
+/** A headline figure over two bars: this period and the same one last year. */
+function Lead({ h, open }: { h: Headline; open: (d: Drilled) => void }) {
+  const { t, lang, compact } = useI18n()
+  const [now, past] = h.values.map((v) => Math.abs(+(v ?? 0)))
+  const widest = Math.max(now, past) || 1
+  return (
+    <button type="button" onClick={() => open(h)} className="border-rule/80 shadow-card hover:border-palm/40 rounded-xl border bg-white p-5 text-start transition-colors">
+      <span className="flex items-center justify-between gap-2"><span className="text-muted text-sm">{h[lang]}</span><Growth change={h.change} pct={h.change_pct} good={GOOD[h.key]} /></span>
+      <Amount h={h} className={`mt-2 mb-4 block text-[28px] leading-none font-semibold ${h.values[0]?.startsWith('-') ? 'text-bad' : ''}`} />
+      <span className="block space-y-1.5" aria-hidden>
+        <i className="block h-1.5 rounded-full" style={{ width: `${(now / widest) * 100}%`, background: NOW }} />
+        {h.values[1] !== null && <i className="block h-1.5 rounded-full" style={{ width: `${(past / widest) * 100}%`, background: PAST }} />}
+      </span>
+      {h.values[1] !== null && <span className="text-muted mt-2 block text-xs">{t('last_year')}: {compact(h.values[1])}</span>}
+    </button>
+  )
+}
+
+export function Moved({ d }: { d: AnalysisData }) {
+  const { t, lang } = useI18n()
+  const b = d.bridge
+  const steps = b && [{ label: t('profit_before'), value: b.before, total: true }, ...b.steps.map((s) => ({ label: s[lang], value: s.effect })), { label: t('profit_now'), value: b.now, total: true }]
+  return (
+    <ChartCard
+      title={t('chart_moved')} sub={t('chart_moved_sub')}
+      legend={steps ? [[t('raised_profit'), 'var(--color-chart-1)'], [t('lowered_profit'), 'var(--color-chart-down)'], [t('net_profit'), 'var(--color-muted)']] : undefined}
+      table={steps ? { head: [t('line'), t('effect')], rows: steps.map((s) => [s.label, s.value]) } : undefined}
+    >
+      {steps ? <Waterfall steps={steps} /> : <Missing text={t('no_comparative_long')} />}
+    </ChartCard>
+  )
+}
+
+const Missing = ({ text }: { text: string }) => <p className="text-muted grid h-full min-h-32 place-items-center text-center text-sm">{text}</p>
+
+function Structure({ d }: { d: Data }) {
+  const { t, date } = useI18n()
+  const get = (k: string) => d.tables.position.find((r) => r.key === k)?.values[0] ?? '0'
+  const part = (key: string, name: Key, n: number) => ({ name: t(name), value: get(`total_${key}`), colour: `var(--color-chart-${n})` })
+  return (
+    <ChartCard title={t('chart_structure')} sub={t('as_at', { date: date(d.end) })}>
+      <div className="space-y-6">
+        <Split label={t('total_assets')} total={get('total_assets')} parts={[part('current_assets', 'block_current_assets', 1), part('non_current_assets', 'block_non_current_assets', 2)]} />
+        <Split label={t('funding')} total={get('total_equity_liabilities')} parts={[part('equity', 'block_equity', 1), part('non_current_liabilities', 'block_non_current_liabilities', 2), part('current_liabilities', 'block_current_liabilities', 3)]} />
+      </div>
+    </ChartCard>
+  )
+}
+
+function Cash({ d }: { d: Data }) {
+  const { t } = useI18n()
+  const c = d.cash
+  const steps = c && (['cash_start', 'net_operating', 'net_investing', 'net_financing', 'cash_end'] as const).map((k) => ({ label: t(k), value: c[k], total: k.startsWith('cash') }))
+  const open = d.issues.some((i) => i.code === 'st_unexplained' && i.params.day === d.end)
+  return (
+    <ChartCard
+      title={t('chart_cash')} sub={t(open ? 'chart_cash_open' : 'chart_cash_sub')}
+      legend={steps ? [[t('cash_in'), 'var(--color-chart-1)'], [t('cash_out'), 'var(--color-chart-down)'], [t('cash_balance'), 'var(--color-muted)']] : undefined}
+      table={steps ? { head: [t('line'), t('amount')], rows: steps.map((s) => [s.label, s.value]) } : undefined}
+    >
+      {steps ? <Waterfall steps={steps} /> : <Missing text={t('i_st_no_start')} />}
+    </ChartCard>
+  )
+}
+
+/** Months need their own trial balances. Until there are two, the card says what is missing instead of guessing. */
+function Trend({ d }: { d: Data }) {
+  const { t, monthName } = useI18n()
+  const tr = d.trend
+  const series = [{ name: t('revenue'), colour: 'var(--color-chart-1)' }, { name: t('net_profit'), colour: 'var(--color-chart-3)' }]
+  const items = tr.months.map((m) => ({ label: monthName(m.end), values: [m.values?.revenue ?? null, m.values?.net_profit ?? null] }))
+  if (tr.known < 2) return (
+    <Card className="flex flex-wrap items-center justify-between gap-4 p-5">
+      <div><h2 className="font-semibold">{t('chart_trend')}</h2><p className="text-muted mt-0.5 max-w-3xl text-sm">{t('trend_missing')}</p></div>
+      <Link className={linkLook.plain} to="/imports">{t('nav_imports')}</Link>
+    </Card>
+  )
+  return (
+    <ChartCard title={t('chart_trend')} sub={t('trend_sub', { year: tr.year, count: tr.known })} legend={series.map((s) => [s.name, s.colour])} table={{ head: [t('kind_month'), ...series.map((s) => s.name)], rows: items.map((i) => [i.label, ...i.values]) }}>
+      <Columns series={series} items={items} />
+    </ChartCard>
+  )
+}
+
+function KeyRatios({ d }: { d: Data }) {
+  const { t, lang, measure } = useI18n()
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-baseline justify-between px-5 pt-5 pb-3"><h2 className="font-semibold">{t('key_ratios')}</h2><Link className="text-palm text-[13px] hover:underline" to="/analysis">{t('all_ratios')}</Link></div>
+      <div className="overflow-x-auto">
+        <table className="ledger">
+          <thead><tr><th>{t('ratio')}</th><th className="amount">{t('current')}</th><th className="amount">{t('last_year')}</th><th>{t('status')}</th></tr></thead>
+          <tbody>
+            {RATIOS.map((k) => d.ratios.find((r) => r.key === k)!).map((m) => (
+              <tr key={m.key}>
+                <td>{m[lang]}</td>
+                {m.values.map((v, i) => <td key={i} className={`amount ${i ? 'text-muted' : 'font-semibold'}`}>{v === null ? '-' : measure(v, m.unit)}</td>)}
+                <td><RatioStatus status={m.status} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  )
+}
+
+function Ranked({ rows }: { rows: { name: string; amount: string; share: string }[] }) {
+  const { fig, share } = useI18n()
+  const widest = Math.max(...rows.map((r) => +r.share))
+  return (
+    <ul className="mt-4 space-y-3.5">
+      {rows.map((r) => (
+        <li key={r.name} className="text-sm">
+          <span className="mb-1.5 flex justify-between gap-3"><bdi className="truncate" title={r.name}>{r.name}</bdi><span className="shrink-0 tabular-nums">{fig(r.amount)} <span className="text-muted inline-block min-w-14 text-end text-[13px]">{share(r.share)}</span></span></span>
+          <i className="block h-2 rounded-e" style={{ width: `${(+r.share / widest) * 100}%`, background: 'var(--color-chart-1)' }} aria-hidden />
+        </li>
+      ))}
+    </ul>
+  )
+}

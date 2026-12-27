@@ -1,13 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, CalendarDays, FileSpreadsheet, FileUp, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, ScrollText, Settings } from 'lucide-react'
+import { BookOpen, CalendarDays, ChartNoAxesCombined, Database, FileSpreadsheet, FileUp, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, ScrollText, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { api, ApiError, type Company, type Me, queryClient } from './api'
 import { CompanyContext } from './company'
 import { useI18n } from './i18n'
+import type { Key } from './messages'
 import { Accounts } from './pages/Accounts'
 import { Admin } from './pages/Admin'
+import { Analysis } from './pages/Analysis'
 import { AuditLog } from './pages/AuditLog'
+import { Dashboard } from './pages/Dashboard'
 import { DesktopStart } from './pages/Desktop'
 import { ImportDetail } from './pages/ImportDetail'
 import { Imports } from './pages/Imports'
@@ -17,7 +20,7 @@ import { Periods } from './pages/Periods'
 import { StatementLines } from './pages/StatementLines'
 import { Statements } from './pages/Statements'
 import { TrialBalanceDetail, TrialBalances } from './pages/TrialBalances'
-import { Button, Empty, ErrorNotice, Select } from './ui'
+import { Empty, ErrorNotice, Select } from './ui'
 
 export default function App() {
   const { t } = useI18n()
@@ -47,6 +50,8 @@ function SignIn({ desktop }: { desktop: boolean | undefined }) {
   return recover ? <DesktopStart recover back={() => setRecover(false)} /> : <Login forgot={() => setRecover(true)} />
 }
 
+type NavItem = [to: string, label: string, icon: typeof Menu]
+
 function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
   const { t, name, lang, setLang, toggleDigits } = useI18n()
   const [open, setOpen] = useState(false)
@@ -55,17 +60,26 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
   const [picked, pick] = useState(() => localStorage.getItem('fin.company'))
   const company: Company | undefined = me.companies.find((c) => c.id === picked) ?? me.companies[0]
   const role = company?.role
-  const links = [
-    company && (['/', t('nav_overview'), LayoutDashboard] as const),
-    role && role !== 'executive' && (['/imports', t('nav_imports'), FileUp] as const),
-    company && (['/trial-balances', t('nav_tb'), BookOpen] as const),
-    company && (['/statements', t('nav_statements'), FileSpreadsheet] as const),
-    company && (['/accounts', t('nav_accounts'), ListTree] as const),
-    role && role !== 'executive' && (['/statement-lines', t('nav_lines'), Link2] as const),
-    company && (['/periods', t('nav_periods'), CalendarDays] as const),
-    (role === 'financial_manager' || role === 'internal_auditor') && (['/audit-log', t('nav_audit'), ScrollText] as const),
-    me.is_system_admin && (['/admin', t('nav_admin'), Settings] as const),
-  ].filter((x) => !!x)
+  const sees = !!role && role !== 'executive'
+  const groups = ([
+    ['group_reports', [
+      company && ['/', t('nav_dashboard'), LayoutDashboard],
+      company && ['/statements', t('nav_statements'), FileSpreadsheet],
+      company && ['/analysis', t('nav_analysis'), ChartNoAxesCombined],
+    ]],
+    ['group_data', [
+      sees && ['/imports', t('nav_imports'), FileUp],
+      company && ['/trial-balances', t('nav_tb'), BookOpen],
+      company && ['/accounts', t('nav_accounts'), ListTree],
+      sees && ['/statement-lines', t('nav_lines'), Link2],
+      company && ['/periods', t('nav_periods'), CalendarDays],
+      company && ['/overview', t('nav_overview'), Database],
+    ]],
+    ['group_admin', [
+      (role === 'financial_manager' || role === 'internal_auditor') && ['/audit-log', t('nav_audit'), ScrollText],
+      me.is_system_admin && ['/admin', t('nav_admin'), Settings],
+    ]],
+  ] as [Key, (NavItem | false | undefined)[]][]).map(([title, items]) => [title, items.filter((x) => !!x)] as const).filter(([, items]) => items.length)
   const signOut = async () => {
     await api('POST', '/auth/logout').catch(() => null)
     // The page watches these two, so they are updated in place: removing them would leave the old screen showing
@@ -74,35 +88,40 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
     navigate('/')
   }
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[15.5rem_1fr]">
-      <aside className="border-rule bg-white lg:sticky lg:top-0 lg:h-dvh lg:border-e">
-        <div className="flex items-center justify-between gap-2 px-4 py-3 lg:py-5">
-          <span className="flex items-center gap-2.5 text-sm leading-snug font-semibold"><img src="/icon.svg" alt="" className="size-8" />{t('app')}</span>
-          <Button look="quiet" className="lg:hidden" aria-expanded={open} aria-label={t('menu')} onClick={() => setOpen(!open)}><Menu className="size-5" /></Button>
+    <div className="min-h-dvh lg:grid lg:grid-cols-[16.5rem_1fr]">
+      <aside className="bg-palm-deep text-white lg:sticky lg:top-0 lg:h-dvh">
+        <div className="flex items-center justify-between gap-2 px-5 py-3 lg:pt-6 lg:pb-5">
+          <span className="flex items-center gap-3 text-sm leading-snug font-semibold"><img src="/icon.svg" alt="" className="size-9 rounded-lg ring-1 ring-white/20" />{t('app')}</span>
+          <button type="button" className="rounded p-1 hover:bg-white/10 lg:hidden" aria-expanded={open} aria-label={t('menu')} onClick={() => setOpen(!open)}><Menu className="size-5" /></button>
         </div>
-        <div className={`${open ? 'flex' : 'hidden'} flex-col gap-4 px-3 pb-4 lg:flex lg:h-[calc(100%-5rem)]`}>
+        <div className={`${open ? 'flex' : 'hidden'} flex-col gap-4 px-3 pb-4 lg:flex lg:h-[calc(100%-5.5rem)]`}>
           {company && (
             <div className="px-1">
               <Select
-                aria-label={t('company')} value={company.id}
+                aria-label={t('company')} value={company.id} className="border-white/15! bg-white/10! font-medium text-white! [&>option]:text-black"
                 onChange={(e) => { localStorage.setItem('fin.company', e.target.value); pick(e.target.value); navigate(pathname.startsWith('/admin') ? pathname : '/') }}
               >
                 {me.companies.map((c) => <option key={c.id} value={c.id}>{name(c)}</option>)}
               </Select>
-              <p className="text-muted mt-1.5 text-xs">{t(`role_${company.role}`)}</p>
+              <p className="mt-1.5 px-1 text-xs text-white/70">{t(`role_${company.role}`)}</p>
             </div>
           )}
-          <nav className="flex-1 space-y-0.5">
-            {links.map(([to, label, Icon]) => (
-              <NavLink
-                key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}
-                className={({ isActive }) => `flex items-center gap-2.5 rounded-md px-3 py-2 text-sm ${isActive ? 'bg-palm-soft text-palm font-semibold' : 'hover:bg-paper'}`}
-              >
-                <Icon className="size-4.5" />{label}
-              </NavLink>
+          <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+            {groups.map(([title, items]) => (
+              <div key={title}>
+                <p className="mb-1 px-3 text-xs text-white/60">{t(title)}</p>
+                {items.map(([to, label, Icon]) => (
+                  <NavLink
+                    key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}
+                    className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${isActive ? 'text-palm-deep bg-white font-semibold' : 'text-white/85 hover:bg-white/10 hover:text-white'}`}
+                  >
+                    <Icon className="size-4.5" />{label}
+                  </NavLink>
+                ))}
+              </div>
             ))}
           </nav>
-          <div className="border-rule space-y-0.5 border-t pt-3 text-sm">
+          <div className="space-y-0.5 border-t border-white/15 pt-3 text-sm">
             <p className="truncate px-3 pb-1 font-medium">{me.full_name}</p>
             <FootButton icon={Languages} onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{t('switch_language')}</FootButton>
             <FootButton onClick={toggleDigits}>{t('numerals')}</FootButton>
@@ -111,7 +130,7 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
           </div>
         </div>
       </aside>
-      <main className="min-w-0 px-4 py-6 lg:px-8">
+      <main className="min-w-0 px-4 py-6 lg:px-8 lg:py-8"><div className="mx-auto max-w-[90rem]">
         <Routes>
           <Route path="/password" element={<Password desktop={desktop} />} />
           {me.is_system_admin && <Route path="/admin" element={<Admin me={me} />} />}
@@ -122,14 +141,14 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
               : <Empty title={t('no_company')} hint={t(me.is_system_admin ? 'no_company_admin' : 'no_company_user')} />}
           />
         </Routes>
-      </main>
+      </div></main>
     </div>
   )
 }
 
 function FootButton({ icon: Icon, ...p }: { icon?: typeof Menu; onClick: () => void; children: string }) {
   return (
-    <button type="button" onClick={p.onClick} className="hover:bg-paper flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-start">
+    <button type="button" onClick={p.onClick} className="flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-start text-white/85 hover:bg-white/10 hover:text-white">
       {Icon ? <Icon className="size-4" /> : <span className="w-4 text-center text-xs" aria-hidden>#</span>}{p.children}
     </button>
   )
@@ -138,7 +157,9 @@ function FootButton({ icon: Icon, ...p }: { icon?: typeof Menu; onClick: () => v
 function CompanyRoutes({ role }: { role: Company['role'] }) {
   return (
     <Routes>
-      <Route path="/" element={<Overview />} />
+      <Route path="/" element={<Dashboard />} />
+      <Route path="/analysis" element={<Analysis />} />
+      <Route path="/overview" element={<Overview />} />
       <Route path="/trial-balances" element={<TrialBalances />} />
       <Route path="/trial-balances/:id" element={<TrialBalanceDetail />} />
       <Route path="/accounts" element={<Accounts />} />

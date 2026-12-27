@@ -8,7 +8,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import get_settings
 from .db import get_engine
-from .routers import admin, auth, desktop, imports, ledger, statements
+from .routers import admin, analysis, auth, desktop, imports, ledger, statements
 
 app = FastAPI(title="Financial Intelligence & Audit Platform", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
@@ -37,7 +37,7 @@ def health():
     return {"status": "ok", "environment": get_settings().environment, "desktop": get_settings().desktop}
 
 
-for r in (auth.router, admin.router, ledger.router, imports.router, statements.router):
+for r in (auth.router, admin.router, ledger.router, imports.router, statements.router, analysis.router):
     app.include_router(r)
 
 if get_settings().desktop:

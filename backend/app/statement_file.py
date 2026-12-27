@@ -2,7 +2,9 @@
 
 import io
 from decimal import Decimal
+from urllib.parse import quote
 
+from fastapi import Response
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -66,6 +68,14 @@ _ISSUES = {
     "st_reversed": ("بند «{name_ar}» رصيده عكس طبيعته {balance} في {day}. راجع حساباته أو انقله بتوضيح", "“{name_en}” holds {balance} at {day}, opposite to its nature. Review its accounts or move it with an explanation"),
     "st_lease_split": ("التزام الإيجار كله غير متداول. أضف الجزء المستحق خلال سنة إن وجد", "The whole lease liability is non-current. Add the part due within a year, if any"),
 }  # fmt: skip
+
+
+def attachment(name: str, content: bytes) -> Response:
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}"},
+    )
 
 
 def _money(text: str | None) -> Decimal | None:

@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router'
 import { api, IMPORT_KINDS, type Batch, type BatchItem, type Kind } from '../api'
 import { useCompany, useResource } from '../company'
 import { useI18n } from '../i18n'
-import { Badge, Button, Card, Empty, Field, FormModal, Input, Load, Page, Select, StatusBadge, useToggle } from '../ui'
+import { Badge, Button, Card, Empty, Field, FormModal, Input, linkLook, Load, Page, Select, StatusBadge, useToggle } from '../ui'
 
 export function Imports() {
   const { t, date, time, count } = useI18n()
@@ -79,7 +79,7 @@ export function TemplateLink({ kind }: { kind: Kind }) {
   const { t, lang } = useI18n()
   const { base } = useCompany()
   return (
-    <a className="border-rule hover:bg-paper text-ink inline-flex items-center gap-2 rounded-md border bg-white px-4 py-2 text-sm font-medium" href={`/api${base}/imports/templates/${kind}?lang=${lang}`}>
+    <a className={linkLook.plain} href={`/api${base}/imports/templates/${kind}?lang=${lang}`}>
       <Download className="size-4" />{t('template')}
     </a>
   )

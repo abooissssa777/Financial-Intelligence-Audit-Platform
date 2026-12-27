@@ -4,9 +4,8 @@ import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Literal
-from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,7 +26,7 @@ from ..models import (
 )
 from ..reporting import Books, build, entry_out, placements, used_accounts
 from ..security import Scope, in_company
-from ..statement_file import workbook
+from ..statement_file import attachment, workbook
 
 router = APIRouter(prefix="/api/companies/{company_id}", tags=["statements"])
 Kind = Literal["customer_balances", "supplier_balances"]
@@ -134,11 +133,7 @@ def statements_file(
         after={"start": str(start), "end": str(end), "final": report["final"]},
     )  # fmt: skip
     db.commit()
-    return Response(
-        content,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}"},
-    )
+    return attachment(name, content)
 
 
 @router.get("/partner-balances")
