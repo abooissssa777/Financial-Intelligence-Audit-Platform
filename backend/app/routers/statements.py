@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,15 +17,17 @@ from ..engine import partners
 from ..engine.classes import Class
 from ..engine.lines import LINES, allowed, line_list, placed
 from ..engine.numbers import money
+from ..engine.statements import FLOW_KINDS
 from ..errors import fail
 from ..models import (
     Account,
+    Company,
     FiscalYear,
     PartnerPlacement,
     StatementEntry,
     User,
 )
-from ..reporting import Books, build, entry_out, placements, used_accounts
+from ..reporting import OWED_LINES, Books, build, columns, entry_out, placements, used_accounts
 from ..security import Scope, in_company
 from ..statement_file import attachment, workbook
 
@@ -50,6 +53,19 @@ class EntryIn(BaseModel):
     amount: Decimal = Field(max_digits=19, decimal_places=4)
     from_line: str | None = None
     to_line: str | None = None
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class AnswerIn(BaseModel):
+    kind: Literal["asset_payables", "asset_receivables", "asset_financed", "loans_received", "lease_due", "loans_due"]
+    starts: date | None = None  # for an amount of a period
+    as_of: date
+    amount: Decimal | None = Field(ge=0, max_digits=19, decimal_places=4)  # 0 is "none"; null takes the answer back
+    line: str | None = None
+
+
+class AnswersIn(BaseModel):
+    answers: list[AnswerIn] = Field(min_length=1, max_length=50)
     reason: str = Field(min_length=3, max_length=500)
 
 
@@ -127,7 +143,7 @@ def statements_file(
     books, report = _built(db, s, start, end, compare)
     if report["blocked"]:
         raise fail(409, "statements_blocked", count=len(report["unmapped"]))
-    name, content = workbook(books, report, lang)
+    name, content = workbook(books, columns(books, start, end, compare), report, lang)
     audit.record(
         db, request, "statements.export", "statements", None, user_id=s.user.id, company_id=s.company.id,
         after={"start": str(start), "end": str(end), "final": report["final"]},
@@ -250,3 +266,50 @@ def cancel_entry(
     )  # fmt: skip
     db.commit()
     return entry_out(e)
+
+
+@router.put("/statement-answers")
+def answer(
+    body: AnswersIn, request: Request, s: Scope = Depends(in_company("prepare")), db: Session = Depends(get_db)
+):
+    """What balances cannot say: amounts owed for assets, loans received, parts due within a year.
+
+    A new answer cancels the one before it for the same date or period, and both stay on record.
+    """
+    db.scalar(select(Company.id).where(Company.id == s.company.id).with_for_update())  # one answer at a time
+    changed = 0
+    for a in body.answers:
+        if (a.kind in FLOW_KINDS) != (a.starts is not None) or (a.starts and a.starts > a.as_of):
+            raise fail(422, "entry_date")
+        if a.amount is None or a.kind not in OWED_LINES:
+            line = None
+        elif (line := a.line) not in OWED_LINES[a.kind]:
+            raise fail(422, "line_not_allowed", code=a.line)
+        old = db.scalar(
+            select(StatementEntry).where(
+                StatementEntry.company_id == s.company.id, StatementEntry.kind == a.kind, StatementEntry.as_of == a.as_of,
+                StatementEntry.starts.is_not_distinct_from(a.starts), StatementEntry.cancelled_at.is_(None),
+            )
+        )  # fmt: skip
+        if old and (old.amount, old.from_line) == (a.amount, line) or not old and a.amount is None:
+            continue
+        changed += 1
+        if old:
+            old.cancelled_at, old.cancelled_by = datetime.now(UTC), s.user.id
+            audit.record(
+                db, request, "statement_entry.cancel", "statement_entry", old.id, user_id=s.user.id, company_id=s.company.id,
+                before=jsonable_encoder(entry_out(old)), reason=body.reason,
+            )  # fmt: skip
+        if a.amount is not None:
+            e = StatementEntry(
+                id=uuid.uuid4(), company_id=s.company.id, created_by=s.user.id, kind=a.kind, starts=a.starts, as_of=a.as_of,
+                amount=a.amount, from_line=line, reason=body.reason,
+            )  # fmt: skip
+            db.add(e)
+            audit.record(
+                db, request, "statement_entry.create", "statement_entry", e.id, user_id=s.user.id, company_id=s.company.id,
+                after=a.model_dump(mode="json"), reason=body.reason,
+            )  # fmt: skip
+        db.flush()
+    db.commit()
+    return {"changed": changed}

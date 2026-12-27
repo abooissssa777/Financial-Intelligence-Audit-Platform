@@ -34,7 +34,7 @@ export function Entries({ onAdd, onClose }: { onAdd?: () => void; onClose: () =>
                 <div>
                   <p className="font-medium">{t(`entry_${e.kind}`)}: {money(e.amount)} {e.cancelled_at && <Badge>{t('st_cancelled')}</Badge>}</p>
                   {e.from_line && <p>{t('entry_from_to', { source: title(e.from_line), target: title(e.to_line) })}</p>}
-                  <p className="text-muted">{date(e.as_of)}، {e.created_by}. {e.reason}</p>
+                  <p className="text-muted">{e.starts ? t('span', { start: date(e.starts), end: date(e.as_of) }) : date(e.as_of)}، {e.created_by}. {e.reason}</p>
                 </div>
                 {canPrepare && !e.cancelled_at && <Button look="quiet" onClick={() => setCancelling(e)}>{t('entry_cancel')}</Button>}
               </li>
@@ -50,7 +50,7 @@ export function Entries({ onAdd, onClose }: { onAdd?: () => void; onClose: () =>
 export function AddEntry({ draft, onClose }: { draft?: Partial<Entry>; onClose: () => void }) {
   const { t, lang } = useI18n()
   const { base } = useCompany()
-  const [kind, setKind] = useState<Entry['kind']>(draft?.kind ?? 'dividends')
+  const [kind, setKind] = useState<(typeof KINDS)[number]>(KINDS.find((k) => k === draft?.kind) ?? 'dividends')
   const lines = useResource<Mapping>('/statement-lines')
   const movable = (lines.data?.lines ?? []).filter((l) => !FIXED.includes(l.block) && l.code !== 'cash')
   const pick = (name: 'from_line' | 'to_line') => (
@@ -68,7 +68,7 @@ export function AddEntry({ draft, onClose }: { draft?: Partial<Entry>; onClose: 
       })}
     >
       <Field label={t('entry_kind')} hint={t(`entry_${kind}_hint` as Key)}>
-        <Select value={kind} onChange={(e) => setKind(e.target.value as Entry['kind'])}>{KINDS.map((k) => <option key={k} value={k}>{t(`entry_${k}`)}</option>)}</Select>
+        <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>{KINDS.map((k) => <option key={k} value={k}>{t(`entry_${k}`)}</option>)}</Select>
       </Field>
       {kind === 'reclass' && <><Field label={t('entry_from')}>{pick('from_line')}</Field><Field label={t('entry_to')}>{pick('to_line')}</Field></>}
       <Field label={t('amount')}><Input name="amount" required inputMode="decimal" pattern="-?[0-9,]+(\.[0-9]{1,4})?" dir="ltr" defaultValue={draft?.amount ?? ''} autoComplete="off" /></Field>

@@ -133,7 +133,7 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
       <main className="min-w-0 px-4 py-6 lg:px-8 lg:py-8"><div className="mx-auto max-w-[90rem]">
         <Routes>
           <Route path="/password" element={<Password desktop={desktop} />} />
-          {me.is_system_admin && <Route path="/admin" element={<Admin me={me} />} />}
+          {me.is_system_admin && <Route path="/admin" element={<Admin me={me} desktop={desktop} />} />}
           <Route
             path="*"
             element={company

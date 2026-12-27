@@ -79,6 +79,87 @@ def test_small_company_by_hand():
     assert equity == {"opening": 920, "net_profit": 168, "dividends": -60, "closing": 1028}
 
 
+def details_agree(p: st.Period, m: dict):
+    """The items behind every row that has details add up to the row, on every statement."""
+    for rows in (st.position(p.end, m), st.profit_or_loss(p, m), st.comprehensive_income(p, m), st.cash_flows(p, m), st.changes_in_equity(p, m)["rows"]):
+        for r in rows:
+            if r["kind"] in ("heading", "subtotal", "total") and not r["parts"]:  # a total of the rows above it
+                continue
+            behind = st.details(p, m, r["parts"])
+            assert sum(v for v, _ in behind.values()) == r["value"], (r["key"], behind)
+
+
+def test_details_add_up_to_every_figure():
+    p, m = small()
+    details_agree(p, m)
+    bought = next(r for r in st.cash_flows(p, m) if r["key"] == "cf_capex")
+    behind = st.details(p, m, bought["parts"])
+    assert behind["account", "machines"] == (-200, ("end", "start", "credit"))  # the additions, not the net change
+    # Without movements, with last year's profit still open, and with moves between lines
+    p, m = small(movements=None, entries=[st.Entry("a", "asset_payables", D(40), "trade_payables")])
+    p.start.accounts |= {"sales": D(-30), "wages": D(30), "zakat": D(5), "retained": D(-425)}
+    p.end.reclasses = [st.reclass("r", "lease_non_current", "lease_current", D(30))]
+    details_agree(p, m)
+    # A later part of the year, where income and expenses are differences
+    p, m = small()
+    p.start.closes_year, p.start_is_year_start = False, False
+    p.start.accounts |= {"sales": D(-30), "wages": D(20), "zakat": D(10)}
+    details_agree(p, m)
+
+
+def test_assets_bought_and_sold_on_credit():
+    """Made-up answers: 80 of the 200 bought is still owed, 15 was owed before, and 25 of the 55 sold is not received."""
+    before = values(st.cash_flows(*small()))
+    answers = [
+        st.Entry("d", "dividends", D(60)), st.Entry("e", "asset_payables", D(80), "trade_payables"),
+        st.Entry("s", "asset_payables", D(-15), "trade_payables"), st.Entry("b", "asset_receivables", D(25), "receivables_gross"),
+    ]  # fmt: skip
+    p, m = small(entries=answers)
+    cash = values(st.cash_flows(p, m))
+    assert (cash["cf_capex"], cash["cf_wc_trade_payables"]) == (-135, before["cf_wc_trade_payables"] - 65)
+    assert (cash["cf_proceeds"], cash["cf_wc_receivables"]) == (30, before["cf_wc_receivables"] + 25)
+    assert cash["cash_end"] == before["cash_end"] == 180
+    assert (cash["nc_asset_payables"], cash["nc_asset_receivables"], cash["nc_leases"]) == (65, 25, 120)
+    details_agree(p, m)
+    # Two suppliers' balances kept on different lines
+    p.entries[2] = st.Entry("s", "asset_payables", D(-15), "accruals")
+    cash = values(st.cash_flows(p, m))
+    assert (cash["cf_capex"], cash["cf_wc_trade_payables"], cash["cf_wc_accruals"]) == (-135, -60, 15) and cash["cash_end"] == 180
+
+
+def loans(**extra) -> tuple[st.Period, dict]:
+    """Made-up: a loan of 500 becomes 720. 400 came in cash, 100 paid a machine's seller directly, 280 was repaid."""
+    lines = {"cash": "cash", "machine": "ppe_cost", "loan": "loans_non_current"}
+    p = st.Period(
+        st.Snapshot({"cash": D(620), "machine": D(100), "loan": D(-720)}), st.Snapshot({"cash": D(500), "loan": D(-500)}),
+        movements={"cash": (D(400), D(280)), "machine": (D(100), ZERO), "loan": (D(280), D(500))}, **extra,
+    )  # fmt: skip
+    return p, lines
+
+
+def test_loans_received_and_repaid():
+    cash = values(st.cash_flows(*loans()))
+    assert cash["cf_loans"] == 220 and cash["cf_capex"] == -100
+    answers = [st.Entry("r", "loans_received", D(400)), st.Entry("f", "asset_financed", D(100))]
+    p, m = loans(entries=answers)
+    cash = values(st.cash_flows(p, m))
+    assert (cash["cf_loans_received"], cash["cf_loans_repaid"]) == (400, -280) and "cf_loans" not in cash
+    assert "cf_capex" not in cash and cash["nc_asset_financed"] == 100 and cash["cash_end"] == 620
+    details_agree(p, m)
+
+
+def test_part_due_within_a_year():
+    p, m = small()  # the lease liability is 90
+    due = lambda amount: st.due_within_year(p.end, m, "x", "lease_due", D(amount))
+    p.end.reclasses = [due(30)]
+    after = values(st.position(p.end, m))
+    assert (after["lease_non_current"], after["lease_current"]) == (60, 30)
+    assert due(30).amount == 0  # already so
+    p.end.reclasses.append(due(20))
+    assert values(st.position(p.end, m))["lease_current"] == 20
+    assert due(91) is None and values(st.cash_flows(p, m))["cf_leases"] == -35
+
+
 def test_unexplained_equity_is_shown_and_cash_still_agrees():
     p, m = small(entries=[])
     assert st.unexplained_equity(p, m) == -60
@@ -260,7 +341,8 @@ def test_annual_statements_agree_with_the_ledger(books):
     assert row(r, "position", "receivables")[0] == "2343529.40"  # net of the allowance
     assert row(r, "cash_flows", "cash_start")[0] == "1329560.75" and row(r, "cash_flows", "cash_end")[0] == "1771266.25"
     found = {i["code"] for i in r["issues"]}
-    assert {"st_no_customer_balances", "st_no_supplier_balances", "st_no_comparative"} == found and not r["final"]
+    asked = {"st_ask_asset_payables", "st_ask_loans_received", "st_ask_loans_due", "st_ask_comparative"}
+    assert {"st_no_customer_balances", "st_no_supplier_balances", "st_no_comparative"} | asked == found and not r["final"]
     bank = next(a for a in r["accounts"] if a["code"] == "1102")
     source = w.exe("GET", f"{w.path}/imports/{bank['batch_id']}/rows/{bank['source_row_id']}")
     assert source["raw"][source["mapping"]["closing_debit"]] == "1729766"
@@ -343,6 +425,77 @@ def test_entries_are_documented_and_cancelled_not_deleted(books):
     [kept] = w.aud("GET", url)
     assert kept["cancelled_at"]
     assert code(w.acc("POST", f"{url}/{e['id']}/cancel", 409, json={"reason": "again"})) == "entry_cancelled"
+
+
+def test_answers_about_cash(books):
+    """Made-up answers for the fictional company, whose additions are 215,000 and whose loan fell by 300,000."""
+    w = books
+    confirm_lines(w, **CHOICES)
+    url, end, before = f"{w.path}/statement-answers", "2025-12-31", "2024-12-31"
+    owed = lambda day, amount, line="trade_payables": {"kind": "asset_payables", "as_of": day, "amount": amount, "line": line}
+    put = lambda *a, expect=200, api=None: (api or w.acc)("PUT", url, expect, json={"answers": list(a), "reason": "made-up"})
+    flow = {"kind": "loans_received", "starts": "2025-01-01", "as_of": end, "amount": "200000"}
+    assert code(put(owed(end, "5", "revenue_gross"), expect=422)) == "line_not_allowed"
+    assert code(put(flow | {"starts": None}, expect=422)) == "entry_date"
+    assert code(put(owed(end, "-5"), expect=422)) == "invalid_input"
+    assert code(put(flow, expect=403, api=w.exe)) == "forbidden"
+
+    asked = {q["kind"]: q for q in report(w.exe, w)["questions"] if q["column"] == 0}
+    assert asked["asset_payables"]["hint"] == "215000.00" and asked["asset_payables"]["needed"]
+    assert [f["as_of"] for f in asked["asset_payables"]["fields"]] == [before, end]
+    plain = report(w.exe, w)
+    # One date alone changes nothing and is still asked for
+    put(owed(end, "50000"))
+    r = report(w.exe, w)
+    assert row(r, "cash_flows", "cf_capex")[0] == "-215000.00" and any(i["code"] == "st_ask_asset_payables" for i in r["issues"])
+    due = lambda day, amount: {"kind": "loans_due", "as_of": day, "amount": amount}
+    assert put(owed(before, "0"), flow, due(end, "300000"), due(before, "300000"))["changed"] == 4
+    r = report(w.exe, w)
+    assert not [i for i in r["issues"] if i["code"].startswith("st_ask")]
+    assert row(r, "cash_flows", "cf_capex")[0] == "-165000.00"
+    assert row(r, "cash_flows", "cf_loans_received")[0] == "200000.00" and row(r, "cash_flows", "cf_loans_repaid")[0] == "-500000.00"
+    assert row(r, "position", "loans_current") == ["300000.00", "300000.00"] and row(r, "position", "loans_non_current") == ["600000.00", "900000.00"]
+    for key in ("cash_change", "cash_end"):
+        assert row(r, "cash_flows", key) == row(plain, "cash_flows", key)
+
+    # The same answer again changes nothing; a new one keeps the old on record; null takes it back
+    assert put(flow)["changed"] == 0
+    put(due(end, "2000000"), owed(end, "9000000"))
+    r = report(w.exe, w)
+    assert {"st_over_due", "st_over_line"} <= {i["code"] for i in r["issues"]} and not any(x["key"] == "loans_current" and x["values"][0] != "0.00" for x in r["statements"]["position"]["rows"])
+    assert w.exe("GET", f"{w.path}/statements/file", params={"start": "2025-01-01", "end": end}).status_code == 200
+    put(due(end, None), owed(end, None))
+    kept = [e for e in w.aud("GET", f"{w.path}/statement-entries") if e["kind"] == "loans_due" and e["as_of"] == end]
+    assert len(kept) == 2 and all(e["cancelled_at"] for e in kept)
+    assert w.exe("GET", f"{w.path}/analysis", params={"start": "2025-01-01", "end": end})["cash"]
+
+
+@pytest.mark.parametrize("lang", ["ar", "en"])
+def test_file_shows_what_each_figure_is_made_of(books, lang):
+    w = books
+    confirm_lines(w, **CHOICES)
+    b = upload(w.acc, w.path, ledger([("مؤسسة أ", 2600000), ("مؤسسة ب", -131570.60)], 2468429.40), "customer_balances")
+    post(w, map_file(w.acc, w.path, b, period_id=w.december["id"]))
+    answers = [{"kind": "asset_payables", "as_of": d, "amount": a, "line": "accruals"} for d, a in (("2024-12-31", "0"), ("2025-12-31", "50000"))]
+    w.acc("PUT", f"{w.path}/statement-answers", json={"answers": answers, "reason": "=1+1 made-up"})
+    content = w.exe("GET", f"{w.path}/statements/file", params={"start": "2025-01-01", "end": "2025-12-31", "lang": lang}).content
+    wb, live = load_workbook(io.BytesIO(content), data_only=True), load_workbook(io.BytesIO(content))
+    mark, agrees = ("تفصيل ", "مطابق") if lang == "ar" else (" - detail", "Agrees")
+    sheets = [ws for ws in wb if mark in ws.title and "ربط" not in ws.title]
+    assert len(sheets) == 4
+    figures: list[list[float]] = []  # the figure of each line, then what is left after taking its items away
+    for ws in sheets:
+        for r in ws.iter_rows(min_row=8):
+            if live[ws.title].cell(r[0].row, 4).data_type == "f":
+                figures.append([float(r[3].value), float(r[3].value)])
+                assert len(r) == 5 or r[5].value == agrees, (ws.title, r[0].row)  # equity has no such column
+            elif figures and isinstance(r[3].value, int | float):
+                figures[-1][1] -= r[3].value
+    assert len(figures) > 30 and all(left == pytest.approx(0, abs=0.001) for _, left in figures)
+    words = [str(c.value) for ws in sheets for r in ws.iter_rows() for c in r]
+    assert any("=1+1 made-up" in x for x in words) and any(("عملاء أرصدتهم دائنة" if lang == "ar" else "Customers with credit") in x for x in words)
+    linked = wb["ربط الحسابات بالقوائم" if lang == "ar" else "Accounts to statements"]
+    assert sum(1 for r in linked.iter_rows(min_col=2, max_col=2, values_only=True) if str(r[0]).isdigit()) == 22
 
 
 def simple_tb(sales: int, opening_cash=100, opening_equity=-100) -> bytes:

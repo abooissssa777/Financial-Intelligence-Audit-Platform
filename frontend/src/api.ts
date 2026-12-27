@@ -145,14 +145,20 @@ export type AnalysisData = {
 }
 export type Analysis = AnalysisHead & (AnalysisData | { blocked: true; unmapped: Unmapped[] })
 export type Unmapped = { code: string } & Pick<Account, 'name_ar' | 'name_en'>
+export type AnswerKind = 'asset_payables' | 'asset_receivables' | 'asset_financed' | 'loans_received' | 'lease_due' | 'loans_due'
+/** Something balances cannot say. An amount of null is not answered yet, which is not zero. `column` 1 is the comparative. */
+export type Question = {
+  kind: AnswerKind; column: 0 | 1; needed: boolean; hint: string | null; lines: Pick<LineInfo, 'code' | 'ar' | 'en'>[]
+  fields: { starts: string | null; as_of: string; line: string | null; amount: string | null }[]
+}
 export type Entry = {
-  id: string; kind: 'reclass' | 'dividends' | 'prior_year' | 'capitalised'; as_of: string; amount: string; from_line: string | null; to_line: string | null
+  id: string; kind: 'reclass' | 'dividends' | 'prior_year' | 'capitalised' | AnswerKind; starts: string | null; as_of: string; amount: string; from_line: string | null; to_line: string | null
   reason: string; created_by?: string; created_at?: string; cancelled_at?: string | null
 }
 type ReportHead = { start: string; end: string; year_start: string; currency: string; compare: 'year_end' | 'last_year'; compare_day: string; final: boolean; issues: Issue[] }
 export type Statements = ReportHead & ({ blocked: true; unmapped: Unmapped[] } | {
   blocked: false
   statements: Record<'position' | 'profit' | 'comprehensive' | 'cash_flows', StatementTable> & { equity: { columns: Column[]; tables: (EquityTable | null)[] } }
-  accounts: DetailAccount[]; entries: Entry[]
+  accounts: DetailAccount[]; entries: Entry[]; questions: Question[]
   partner_splits: { kind: 'customer_balances' | 'supplier_balances'; net: string; moved: { line: string; amount: string }[] }[]
 })

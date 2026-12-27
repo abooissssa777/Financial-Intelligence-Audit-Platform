@@ -8,6 +8,7 @@ import type { Key } from '../messages'
 import { type PeriodOption, PeriodPage } from '../period'
 import { Badge, Button, Card, Empty, linkLook, Load, Modal, Notice, Select, Tabs } from '../ui'
 import { AddEntry, Entries } from './StatementEntries'
+import { Answers } from './StatementAnswers'
 import { Placements } from './Placements'
 import { Trace } from './TrialBalances'
 
@@ -15,7 +16,7 @@ const TABS = ['position', 'profit', 'comprehensive', 'equity', 'cash_flows'] as 
 type Tab = (typeof TABS)[number]
 export type PartnerKind = 'customer_balances' | 'supplier_balances'
 type Ready = Extract<Report, { blocked: false }>
-type Open = { modal: 'row'; row: StatementRow } | { modal: 'partners'; kind: PartnerKind } | { modal: 'entries' } | { modal: 'add'; draft?: Partial<Entry> }
+type Open = { modal: 'row'; row: StatementRow } | { modal: 'partners'; kind: PartnerKind } | { modal: 'entries' } | { modal: 'answers' } | { modal: 'add'; draft?: Partial<Entry> }
 
 export function Statements() {
   const { t, lang } = useI18n()
@@ -67,6 +68,7 @@ function Period({ period, compare, setCompare }: { period: PeriodOption; compare
                 {r.partner_splits.length > 0 && ROLES.indexOf(company.role) < 3 && r.partner_splits.map((s) => (
                   <Button key={s.kind} look="quiet" onClick={() => setOpen({ modal: 'partners', kind: s.kind })}>{t(`opposite_${s.kind}`)}</Button>
                 ))}
+                {r.questions.length > 0 && <Button look="quiet" onClick={() => setOpen({ modal: 'answers' })}>{t('answers')}</Button>}
                 <Button look="quiet" onClick={() => setOpen({ modal: 'entries' })}>{t('entries')} {r.entries.length > 0 && `(${r.entries.length})`}</Button>
               </span>
             </div>
@@ -88,6 +90,7 @@ function Period({ period, compare, setCompare }: { period: PeriodOption; compare
           {open?.modal === 'row' && <Behind report={r} row={open.row} tab={tab} onClose={close} />}
           {open?.modal === 'partners' && <Placements kind={open.kind} end={r.end} canPlace={canPrepare} onClose={close} />}
           {open?.modal === 'entries' && <Entries onAdd={canPrepare ? () => setOpen({ modal: 'add', draft: { as_of: r.end } }) : undefined} onClose={close} />}
+          {open?.modal === 'answers' && <Answers questions={r.questions} canEdit={canPrepare} onClose={close} />}
           {open?.modal === 'add' && <AddEntry draft={open.draft} onClose={close} />}
         </>
       )}
@@ -126,7 +129,7 @@ function Points({ report, open }: { report: Ready; open: (o: Open) => void }) {
       return <Button look="quiet" onClick={() => open({ modal: 'add', draft: { kind: 'dividends', as_of: String(i.params.day), amount: /[1-9]/.test(credit) ? credit : '' } })}>{t('explain')}</Button>
     }
     if (i.code === 'st_tax_partner') return <Button look="quiet" onClick={() => open({ modal: 'partners', kind: 'supplier_balances' })}>{t('confirm_line')}</Button>
-    if (i.code === 'st_lease_split') return <Button look="quiet" onClick={() => open({ modal: 'add', draft: { kind: 'reclass', as_of: report.end, from_line: 'lease_non_current', to_line: 'lease_current' } })}>{t('explain')}</Button>
+    if (/^st_(ask|over|loans)_/.test(i.code)) return <Button look="quiet" onClick={() => open({ modal: 'answers' })}>{t('answer')}</Button>
     if (/^st_(no|gap)_(customer|supplier)_balances$/.test(i.code)) return <Link className="text-palm underline" to="/imports">{t('nav_imports')}</Link>
     return null
   }

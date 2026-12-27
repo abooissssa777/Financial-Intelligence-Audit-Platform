@@ -140,14 +140,14 @@ export function Modal({ title, open, onClose, wide, children }: { title: string;
 
 /** A form in a dialog: submits once, shows the server's error, closes and refreshes data on success. */
 export function FormModal({
-  title, onClose, onSubmit, submit, children, look = 'main',
+  title, onClose, onSubmit, submit, children, look = 'main', wide, readOnly,
 }: {
-  title: string; onClose: () => void; onSubmit: (f: FormData) => Promise<unknown>; submit?: string; children: ReactNode; look?: 'main' | 'danger'
+  title: string; onClose: () => void; onSubmit: (f: FormData) => Promise<unknown>; submit?: string; children: ReactNode; look?: 'main' | 'danger'; wide?: boolean; readOnly?: boolean
 }) {
   const { t } = useI18n()
   const m = useAction(onSubmit, onClose)
   return (
-    <Modal title={title} open onClose={onClose}>
+    <Modal title={title} open wide={wide} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); m.mutate(new FormData(e.currentTarget)) }}
@@ -155,17 +155,17 @@ export function FormModal({
         {children}
         <ErrorNotice error={m.error} />
         <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>{t('cancel')}</Button>
-          <Button type="submit" look={look} disabled={m.isPending}>{submit ?? t('save')}</Button>
+          <Button onClick={onClose}>{t(readOnly ? 'close' : 'cancel')}</Button>
+          {!readOnly && <Button type="submit" look={look} disabled={m.isPending}>{submit ?? t('save')}</Button>}
         </div>
       </form>
     </Modal>
   )
 }
 
-export const ReasonField = () => {
+export const ReasonField = ({ hint }: { hint?: string }) => {
   const { t } = useI18n()
-  return <Field label={t('reason')} hint={t('reason_hint')}><Input name="reason" required minLength={3} maxLength={500} autoComplete="off" /></Field>
+  return <Field label={t('reason')} hint={hint ?? t('reason_hint')}><Input name="reason" required minLength={3} maxLength={500} autoComplete="off" /></Field>
 }
 
 export function useAction<A, R>(fn: (a: A) => Promise<R>, done?: (r: R) => void) {

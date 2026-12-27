@@ -147,13 +147,23 @@ class Database:
         target = self.backups / f"{datetime.now():%Y-%m-%d}.dump"
         if target.exists():
             return
+        self.copy(target)
+        for old in sorted(self.backups.glob("[0-9]*.dump"))[:-KEEP_BACKUPS]:
+            old.unlink()
+
+    def backup_before_reset(self) -> str:
+        """A copy of its own, which the daily clean-up never removes. Returns where it is."""
+        self.backups.mkdir(exist_ok=True)
+        target = self.backups / f"before-reset-{datetime.now():%Y-%m-%d-%H%M%S}.dump"
+        self.copy(target)
+        return str(target)
+
+    def copy(self, target: Path) -> None:
         partial = target.with_suffix(".partial")
         self.need(
             "pg_dump", "-h", "127.0.0.1", "-p", self.port, "-U", "fin", "-Fc", "-f", partial, "fin", timeout=900
         )
         partial.replace(target)
-        for old in sorted(self.backups.glob("*.dump"))[:-KEEP_BACKUPS]:
-            old.unlink()
 
 
 class Program:
@@ -200,6 +210,7 @@ class Program:
 
         from app.main import app
 
+        app.state.backup = self.db.backup_before_reset
         port = free_port(WEB_PORT)
         self.server = uvicorn.Server(
             uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, access_log=False, server_header=False)

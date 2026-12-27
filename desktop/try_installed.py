@@ -140,11 +140,56 @@ def statements(page):
     page.get_by_role("button", name="إظهار الهللات").click()
     expect(page.get_by_text(NET_PROFIT).last).to_be_visible()
     shot(page, "8-profit-or-loss")
+    answers(page)
     data = page.evaluate(
         "async (url) => [...new Uint8Array(await (await fetch(url)).arrayBuffer())]",
         page.get_by_role("link", name="تنزيل Excel").get_attribute("href"),
     )
-    assert "قائمة المركز المالي" in {r[0] for r in load_workbook(io.BytesIO(bytes(data))).worksheets[0].iter_rows(values_only=True)}
+    book = load_workbook(io.BytesIO(bytes(data)), data_only=True)
+    assert "قائمة المركز المالي" in {r[0] for r in book.worksheets[0].iter_rows(values_only=True)}
+    checks = [r[5] for name in ("المركز المالي", "التدفقات النقدية") for r in book[f"تفصيل {name}"].iter_rows(values_only=True) if r[5]]
+    assert len(checks) > 20 and set(checks) == {"مطابق للقائمة؟", "مطابق"}, checks
+
+
+def answers(page):
+    """Assets bought on credit, a loan received and the part due within a year. Made-up: 215,000 bought, 50,000 still owed."""
+    page.get_by_role("button", name="التدفقات النقدية", exact=True).click()
+    end = page.get_by_role("row", name=re.compile("النقد في نهاية الفترة")).inner_text()
+    page.get_by_role("button", name="الأصول والقروض والإيجارات").click()
+    for name, value in (
+        ("asset_payables-2024-12-31", "0"), ("asset_payables-2025-12-31", "50,000"), ("loans_received-2025-12-31", "200000"),
+        ("loans_due-2025-12-31", "300000"),
+    ):  # fmt: skip
+        page.locator(f"[name='{name}']").first.fill(value)
+    page.locator("[name=reason]").fill("أرقام افتراضية للتجربة")
+    shot(page, "8b-answers")
+    page.get_by_role("dialog").get_by_role("button", name="حفظ").click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    expect(page.get_by_role("row", name=re.compile("شراء ممتلكات.*165,000"))).to_be_visible()
+    expect(page.get_by_role("row", name=re.compile("سداد قروض.*500,000"))).to_be_visible()
+    assert page.get_by_role("row", name=re.compile("النقد في نهاية الفترة")).inner_text() == end
+    shot(page, "8c-cash-flows")
+
+
+def clear(page, company: bool) -> str:
+    """Start over, after a wrong password is refused. Returns where the backup is."""
+    page.get_by_role("link", name="الإدارة", exact=True).click()
+    page.get_by_role("button", name="مسح البيانات" if company else "مسح كل شيء").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator("[name=password]").fill("not the password")
+    dialog.get_by_role("button", name="احفظ نسخة ثم امسح").click()
+    expect(dialog.get_by_text("كلمة المرور الحالية غير صحيحة")).to_be_visible()
+    dialog.locator("[name=password]").fill(PASSWORD)
+    shot(page, "11-clear-company" if company else "12-clear-all")
+    dialog.get_by_role("button", name="احفظ نسخة ثم امسح").click()
+    backup = dialog.locator(".font-mono").inner_text(timeout=60_000)
+    dialog.get_by_role("button", name="متابعة").click()
+    if company:
+        page.get_by_role("link", name="حالة البيانات").click()
+        expect(page.get_by_text("لم يُعتمد أي ميزان مراجعة بعد")).to_be_visible()
+    else:
+        expect(page.get_by_role("heading", name="أهلًا بك")).to_be_visible(timeout=30_000)
+    return backup
 
 
 def analysis(page):
@@ -272,7 +317,7 @@ def main(setup: str):
             w.crash()
             w = Window(pw, home)
             check_books(w.page)  # still signed in, nothing lost
-            restore(folder)
+            restore(folder, next((folder / "backups").glob("[0-9]*.dump")))
             w.close()
             print("PASS books survive a crash; the daily backup restores")
 
@@ -283,14 +328,21 @@ def main(setup: str):
             w.page.get_by_role("button", name="نسيت كلمة المرور").click()
             w.page.locator("[name=email]").fill(EMAIL)
             w.page.locator("[name=code]").fill(code)
-            w.page.locator("[name=new]").fill(PASSWORD + " 2")
+            w.page.locator("[name=new]").fill(PASSWORD)
             w.page.get_by_role("button", name="تغيير كلمة المرور والدخول").click()
             assert w.page.get_by_test_id("recovery-code").inner_text() != code
             w.page.get_by_label("حفظت الرمز").check()
             w.page.get_by_role("button", name="متابعة").click()
             check_books(w.page)
-            w.close()
             print("PASS update keeps the books; password recovery")
+
+            backup = Path(clear(w.page, company=True))
+            assert backup.parent == folder / "backups", backup
+            restore(folder, backup, live=False)
+            assert Path(clear(w.page, company=False)).exists() and backup.exists()
+            set_up(w.page)
+            w.close()
+            print("PASS one company and then everything cleared, each after a backup that restores")
 
         subprocess.run([APP.parent / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES"], check=True)
         until("program removed", lambda: not APP.exists())
@@ -308,11 +360,10 @@ def main(setup: str):
             shutil.copytree(log, EVIDENCE / "logs", dirs_exist_ok=True)
 
 
-def restore(folder: Path):
-    """Bring the backup back into an empty database and compare every table's row count."""
+def restore(folder: Path, dump: Path, live: bool = True):
+    """Bring a backup back into an empty database. `live`: the books have not changed since, so the figures agree."""
     import psycopg
 
-    dump = next((folder / "backups").glob("*.dump"))
     key = (folder / "database.key").read_text()
     port = (folder / "database" / "postmaster.pid").read_text().splitlines()[3]
     where = f"host=127.0.0.1 port={port} user=fin password={key} dbname="
@@ -323,9 +374,9 @@ def restore(folder: Path):
              "--exit-on-error", dump], env=os.environ | {"PGPASSWORD": key}, check=True,
         )  # fmt: skip
         lines = "SELECT count(*), sum(closing_debit), sum(closing_credit) FROM trial_balance_lines"
-        with psycopg.connect(where + "restored") as r, psycopg.connect(where + "fin") as live:
-            got, want = r.execute(lines).fetchone(), live.execute(lines).fetchone()
-        assert got == want and got[0] == 22, (got, want)
+        with psycopg.connect(where + "restored") as r, psycopg.connect(where + "fin") as now:
+            got, want = r.execute(lines).fetchone(), now.execute(lines).fetchone()
+        assert got[0] == 22 and (got == want if live else want[0] == 0), (got, want)
         c.execute("DROP DATABASE restored")
 
 

@@ -27,6 +27,11 @@ TOTALS = {
 }
 # What a person can say about a movement recorded directly in retained earnings, with its effect on them
 EQUITY_KINDS = ("dividends", "prior_year", "capitalised")
+# What a trial balance cannot say about cash, and a person has to: balances at a date, and amounts of a period
+OWED_KINDS = ("asset_payables", "asset_receivables")
+FLOW_KINDS = ("asset_financed", "loans_received")
+# The part of a liability due within a year of a date: kind -> (non-current line, current line)
+DUE_KINDS = {"lease_due": ("lease_non_current", "lease_current"), "loans_due": ("loans_non_current", "loans_current")}
 
 
 @dataclass(frozen=True)
@@ -34,9 +39,11 @@ class Entry:
     """A documented decision by a user. It changes presentation only, never a posted balance."""
 
     id: str
-    kind: str  # "reclass", "customers", "suppliers" (from the partner balances) or one of EQUITY_KINDS
-    amount: Decimal  # reclass: moved from one line to another. Equity kinds: positive reduces retained earnings
-    from_line: str | None = None
+    kind: str  # "reclass", "customers", "suppliers" (from the partner balances) or one of the kinds above
+    # reclass: moved from one line to another. Equity kinds: positive reduces retained earnings.
+    # OWED_KINDS: the change over the period, as one entry for its end and a negative one for its start
+    amount: Decimal
+    from_line: str | None = None  # OWED_KINDS: the line whose balance includes the amount
     to_line: str | None = None
 
 
@@ -57,7 +64,7 @@ class Period:
     start: Snapshot | None = None  # the day before the period starts
     start_is_year_start: bool = True
     movements: dict[str, tuple[Decimal, Decimal]] | None = None  # account id -> (debit, credit) within the period
-    entries: list[Entry] = field(default_factory=list)  # equity kinds dated within the period
+    entries: list[Entry] = field(default_factory=list)  # equity kinds dated within the period, and answers about cash
 
 
 @dataclass
@@ -66,8 +73,30 @@ class Figures:
     profit_ytd: Decimal  # credit-positive
 
 
-def row(key: str, title: tuple[str, str], value, kind: str = "line", lines=(), entries=()) -> dict:
-    return {"key": key, "ar": title[0], "en": title[1], "value": value, "kind": kind, "lines": list(lines), "entries": list(entries)}
+@dataclass(frozen=True)
+class Part:
+    """One term of a figure. A row that carries parts is their sum, so its details always add up to it."""
+
+    source: str  # "end" and "start" balance, "debit" and "credit" movement, "result" of the period, "entry", "figure"
+    key: str  # a line; for "entry" its kind; for "figure" the key of a row on another statement
+    sign: int = 1
+    line: str | None = None  # only the entries about this line
+
+
+def row(key: str, title: tuple[str, str], value, kind: str = "line", lines=(), entries=(), parts=()) -> dict:
+    return {
+        "key": key, "ar": title[0], "en": title[1], "value": value, "kind": kind, "lines": list(lines), "entries": list(entries),
+        "parts": list(parts),
+    }  # fmt: skip
+
+
+def change(*lines: str) -> list[Part]:
+    """What the balances of `lines` did to cash: an asset that grew used it, a liability that grew provided it."""
+    return [Part(source, x, sign) for x in lines for source, sign in (("end", -1), ("start", 1))]
+
+
+def result(*lines: str, sign: int = 1) -> list[Part]:
+    return [Part("result", x, sign) for x in lines]
 
 
 def comparable(a: Snapshot, b: Snapshot) -> tuple[Snapshot, Snapshot]:
@@ -109,6 +138,16 @@ def reclass(e_id: str, from_line: str, to_line: str, amount: Decimal) -> Entry:
     return Entry(e_id, "reclass", amount * sign, from_line, to_line)
 
 
+def due_within_year(s: Snapshot, mapping: dict[str, str], e_id: str, kind: str, amount: Decimal) -> Entry | None:
+    """The move that makes the current line show `amount`. None when the whole liability is smaller than that."""
+    non_current, current = DUE_KINDS[kind]
+    now = figures(s, mapping).position
+    held, shown = -now.get(non_current, ZERO), -now.get(current, ZERO)
+    if amount > held + shown:
+        return None
+    return Entry(e_id, "reclass", shown - amount, non_current, current)
+
+
 def position(s: Snapshot, mapping: dict[str, str]) -> list[dict]:
     """Statement of financial position."""
     f = figures(s, mapping)
@@ -123,11 +162,11 @@ def position(s: Snapshot, mapping: dict[str, str]) -> list[dict]:
             total += value
             entries = [e.id for e in s.reclasses if e.from_line in members or e.to_line in members]
             if value or entries or any(f.position.get(m) for m in members):
-                rows.append(row(face, face_title(face), value, lines=members, entries=entries))
+                rows.append(row(face, face_title(face), value, lines=members, entries=entries, parts=[Part("end", m, sign) for m in members]))
         if block == "equity":
             total += f.profit_ytd
             if f.profit_ytd:
-                rows.append(row("profit_ytd", ("ربح (خسارة) السنة حتى تاريخه", "Profit (loss) for the year to date"), f.profit_ytd))
+                rows.append(row("profit_ytd", ("ربح (خسارة) السنة حتى تاريخه", "Profit (loss) for the year to date"), f.profit_ytd, parts=[Part("figure", "profit_ytd")]))
         totals[block] = total
         rows.append(row(f"total_{block}", TOTALS[block], total, "subtotal"))
         if block == "current_assets":
@@ -170,7 +209,7 @@ def profit_or_loss(p: Period, mapping: dict[str, str]) -> list[dict] | None:
         for face in faces:
             members = [x.code for x in LINES.values() if x.face == face]
             if any(r.get(m) for m in members) or face in ("revenue", "cost_of_sales"):
-                rows.append(row(face, face_title(face), _sum(r, face), lines=members))
+                rows.append(row(face, face_title(face), _sum(r, face), lines=members, parts=result(*members)))
 
     add("revenue", "cost_of_sales")
     rows.append(row("gross_profit", ("إجمالي الربح", "Gross profit"), _sum(r, "revenue", "cost_of_sales"), "subtotal"))
@@ -194,8 +233,8 @@ def comprehensive_income(p: Period, mapping: dict[str, str]) -> list[dict] | Non
         return None
     net, other = sum(r.values(), ZERO), -_change(p, mapping)["other_comprehensive_reserve"]
     return [
-        row("net_profit", ("صافي ربح (خسارة) الفترة", "Net profit (loss) for the period"), net),
-        row("other_comprehensive", ("الدخل الشامل الآخر", "Other comprehensive income"), other, lines=["other_comprehensive_reserve"]),
+        row("net_profit", ("صافي ربح (خسارة) الفترة", "Net profit (loss) for the period"), net, parts=[Part("figure", "net_profit")]),
+        row("other_comprehensive", ("الدخل الشامل الآخر", "Other comprehensive income"), other, lines=["other_comprehensive_reserve"], parts=change("other_comprehensive_reserve")),
         row("total_comprehensive", ("إجمالي الدخل الشامل للفترة", "Total comprehensive income for the period"), net + other, "total"),
     ]
 
@@ -203,8 +242,11 @@ def comprehensive_income(p: Period, mapping: dict[str, str]) -> list[dict] | Non
 EQUITY_COLUMNS = ("capital", "statutory_reserve", "other_reserves", "other_comprehensive_reserve", "partners_current", "retained_earnings")
 
 
-def _entries(p: Period, kind: str) -> Decimal:
-    return sum((e.amount for e in p.entries if e.kind == kind), ZERO)
+def _entries(p: Period, kind: str, line: str | None = None) -> Decimal:
+    return sum((e.amount for e in p.entries if e.kind == kind and line in (None, e.from_line)), ZERO)
+
+
+_UNEXPLAINED = [*change("retained_earnings", "statutory_reserve", "other_reserves"), *(Part("entry", k) for k in EQUITY_KINDS)]
 
 
 def unexplained_equity(p: Period, mapping: dict[str, str]) -> Decimal:
@@ -239,12 +281,19 @@ def changes_in_equity(p: Period, mapping: dict[str, str]) -> dict | None:
         ("unexplained", ("حركة على الأرباح المبقاة تحتاج توضيحًا", "Movement in retained earnings that needs explaining"), {"retained_earnings": unexplained_equity(p, mapping)}, "warning"),
         ("closing", ("الرصيد في نهاية الفترة", "Balance at the end of the period"), closing, "total"),
     ]  # fmt: skip
+    balances = lambda source: [*(Part(source, c, -1) for c in EQUITY_COLUMNS), Part("figure", f"profit_ytd_{source}")]
+    parts = {
+        "opening": balances("start"), "closing": balances("end"), "net_profit": [Part("figure", "net_profit")],
+        "other_comprehensive": change("other_comprehensive_reserve"), "partners_change": change("partners_current"),
+        "dividends": [Part("entry", "dividends", -1)], "prior_year": [Part("entry", "prior_year", -1)],
+        "capital_change": [*change("capital"), Part("entry", "capitalised", -1)], "unexplained": _UNEXPLAINED,
+    }  # fmt: skip
     rows = []
     for key, title, values, kind in moves:
         if kind in ("line", "warning") and not any(values.values()) and key != "net_profit":
             continue
         cells = {c: values.get(c, ZERO) for c in EQUITY_COLUMNS}
-        rows.append(row(key, title, sum(cells.values(), ZERO), kind, entries=[e.id for e in p.entries if e.kind == key]) | {"cells": cells})
+        rows.append(row(key, title, sum(cells.values(), ZERO), kind, entries=[e.id for e in p.entries if e.kind == key], parts=parts.get(key, ())) | {"cells": cells})
     columns = [c for c in EQUITY_COLUMNS if any(x["cells"][c] for x in rows)]
     return {"columns": [{"key": c, "ar": LINES[c].ar, "en": LINES[c].en} for c in columns], "rows": rows}
 
@@ -274,64 +323,91 @@ WORKING_CAPITAL = (
 )  # fmt: skip
 
 
+def owed_row(line: str) -> str | None:
+    """The operating row an amount owed for assets, or by their buyers, would otherwise distort."""
+    return next((key for key, _, lines in WORKING_CAPITAL if line in lines and line in LINES), None)
+
+
+def _terms(p: Period, mapping: dict[str, str], r: dict[str, Decimal]):
+    """Reads one part of a figure. The split of partners that only one date has is left out, as it is no movement."""
+    end, start = (figures(s, mapping).position for s in comparable(p.end, p.start))
+    debit, credit = (by_line({a: v[i] for a, v in (p.movements or {}).items()}, mapping) for i in (0, 1))
+    figure = {"profit_before_zakat": _sum(r, *BEFORE_ZAKAT)}
+
+    def value(x: Part) -> Decimal:
+        if x.source == "entry":
+            return x.sign * _entries(p, x.key, x.line)
+        return x.sign * {"end": end, "start": start, "debit": debit, "credit": credit, "result": r, "figure": figure}[x.source].get(x.key, ZERO)
+
+    return lambda parts: sum(map(value, parts), ZERO)
+
+
 def cash_flows(p: Period, mapping: dict[str, str]) -> list[dict] | None:
-    """Indirect method. The rows add up to the change in cash because every other balance change is used exactly once."""
+    """Indirect method. The rows add up to the change in cash because every other balance change is used exactly once.
+
+    What was bought, sold or borrowed without cash moves between rows by the user's answers, never the total.
+    """
     r = results(p, mapping)
     if r is None or p.start is None:
         return None
-    d = _change(p, mapping)
-    start = figures(p.start, mapping).position
+    total_of = _terms(p, mapping, r)
     rows: list[dict] = []
     totals: dict[str, Decimal] = {}
 
+    def add(key: str, title: tuple[str, str], parts: list[Part], kind: str = "line", always: bool = False) -> Decimal:
+        value = total_of(parts)
+        if value or always:
+            used = {(x.key, x.line) for x in parts if x.source == "entry"}
+            entries = [e.id for e in p.entries if (e.kind, None) in used or (e.kind, e.from_line) in used]
+            lines = dict.fromkeys(x.key for x in parts if x.source not in ("entry", "figure"))
+            rows.append(row(key, title, value, kind, lines=lines, entries=dict.fromkeys(entries), parts=parts))
+        return value
+
     def section(name: str, heading: tuple[str, str], total: tuple[str, str], items: list[tuple]) -> None:
         rows.append(row(name, heading, None, "heading"))
-        for key, title, value, lines in items:
-            if value or key == "profit_before_zakat":
-                rows.append(row(f"cf_{key}", title, value, lines=lines))
-        totals[name] = sum((i[2] for i in items), ZERO)
+        totals[name] = sum((add(f"cf_{key}", title, parts, always=key == "profit_before_zakat") for key, title, parts in items), ZERO)
         rows.append(row(f"net_{name}", total, totals[name], "subtotal"))
 
     owned_lines = ("cost_of_sales_depreciation", "selling_depreciation", "admin_depreciation")
     rou_lines = ("cost_of_sales_rou", "selling_rou", "admin_rou")
-    owned_charge, rou_charge = (-sum((r[k] for k in keys), ZERO) for keys in (owned_lines, rou_lines))
-    credit_loss, gain, lease_interest = -r["credit_losses"], r["disposal_gain"], -r["finance_cost_lease"]
-    disposed = _disposals(p, mapping)
-    owned = d["ppe_cost"] + d["ppe_depreciation"] + d["cwip"] + d["intangibles_cost"] + d["intangibles_amortisation"]
-    spent = -(owned + owned_charge)  # purchases less the carrying amount disposed of
-    investing: list[tuple] = []
-    asset_lines = ["ppe_cost", "ppe_depreciation", "cwip", "intangibles_cost", "intangibles_amortisation"]
-    if disposed is None:
-        investing.append(("capex_net", ("شراء ممتلكات وآلات ومعدات، بعد خصم متحصلات البيع", "Purchase of property, plant and equipment, net of sale proceeds"), spent + gain, [*asset_lines, "disposal_gain"]))
+    asset_lines = ("ppe_cost", "ppe_depreciation", "cwip", "intangibles_cost", "intangibles_amortisation")
+    # Purchases less the carrying amount disposed of; what is still owed for them has not been paid
+    bought = [*change(*asset_lines), *result(*owned_lines), Part("entry", "asset_payables"), Part("entry", "asset_financed")]
+    sold = [*result("disposal_gain"), Part("entry", "asset_receivables", -1)]
+    if _disposals(p, mapping) is None:
+        investing = [("capex_net", ("شراء ممتلكات وآلات ومعدات، بعد خصم متحصلات البيع", "Purchase of property, plant and equipment, net of sale proceeds"), [*bought, *sold])]
     else:
-        investing.append(("capex", ("شراء ممتلكات وآلات ومعدات ومشروعات", "Purchase of property, plant and equipment and projects"), spent - disposed, asset_lines))
-        investing.append(("proceeds", ("متحصلات من بيع ممتلكات وآلات ومعدات", "Proceeds from sale of property, plant and equipment"), disposed + gain, ["disposal_gain"]))
-    investing.append(("investments", ("استثمارات", "Investments"), -d["investments"], ["investments"]))
-    investing.append(("finance_income", ("إيرادات تمويل محصلة", "Finance income received"), r["finance_income"], ["finance_income"]))
-
+        gone = lambda sign: [Part("credit", "ppe_cost", sign), Part("debit", "ppe_depreciation", -sign)]
+        investing = [
+            ("capex", ("شراء ممتلكات وآلات ومعدات ومشروعات", "Purchase of property, plant and equipment and projects"), [*bought, *gone(-1)]),
+            ("proceeds", ("متحصلات من بيع ممتلكات وآلات ومعدات", "Proceeds from sale of property, plant and equipment"), [*gone(1), *sold]),
+        ]
+    investing += [
+        ("investments", ("استثمارات", "Investments"), change("investments")),
+        ("finance_income", ("إيرادات تمويل محصلة", "Finance income received"), result("finance_income")),
+    ]
     working = []
     for key, title, lines in WORKING_CAPITAL:
-        value = -sum((d[x] for x in lines), ZERO)
+        parts = change(*lines)
         if key == "receivables":
-            value -= credit_loss
-        if key == "end_of_service":  # actuarial gains and losses never passed through cash
-            value = -d["end_of_service"] - d["other_comprehensive_reserve"]
-        working.append((f"wc_{key}", title, value, lines))
+            parts += result("credit_losses")
+        parts += [Part("entry", "asset_payables", -1, x) for x in lines] + [Part("entry", "asset_receivables", 1, x) for x in lines]
+        working.append((f"wc_{key}", title, parts))
     section(
         "operating",
         ("التدفقات النقدية من الأنشطة التشغيلية", "Cash flows from operating activities"),
         ("صافي النقد من الأنشطة التشغيلية", "Net cash from operating activities"),
         [
-            ("profit_before_zakat", ("الربح قبل الزكاة", "Profit before zakat"), _sum(r, *BEFORE_ZAKAT), []),
-            ("depreciation", ("استهلاك وإطفاء", "Depreciation and amortisation"), owned_charge + rou_charge, [*owned_lines, *rou_lines]),
-            ("credit_losses", ("خسائر (عكس خسائر) ائتمانية متوقعة", "Expected credit losses (reversal)"), credit_loss, ["credit_losses"]),
-            ("disposal_gain", ("(أرباح) خسائر بيع ممتلكات وآلات ومعدات", "(Gain) loss on disposal of property, plant and equipment"), -gain, ["disposal_gain"]),
-            ("lease_interest", ("فائدة التزامات عقود الإيجار", "Interest on lease liabilities"), lease_interest, ["finance_cost_lease"]),
-            ("finance_income_out", ("إيرادات تمويل", "Finance income"), -r["finance_income"], ["finance_income"]),
+            ("profit_before_zakat", ("الربح قبل الزكاة", "Profit before zakat"), [Part("figure", "profit_before_zakat")]),
+            ("depreciation", ("استهلاك وإطفاء", "Depreciation and amortisation"), result(*owned_lines, *rou_lines, sign=-1)),
+            ("credit_losses", ("خسائر (عكس خسائر) ائتمانية متوقعة", "Expected credit losses (reversal)"), result("credit_losses", sign=-1)),
+            ("disposal_gain", ("(أرباح) خسائر بيع ممتلكات وآلات ومعدات", "(Gain) loss on disposal of property, plant and equipment"), result("disposal_gain", sign=-1)),
+            ("lease_interest", ("فائدة التزامات عقود الإيجار", "Interest on lease liabilities"), result("finance_cost_lease", sign=-1)),
+            ("finance_income_out", ("إيرادات تمويل", "Finance income"), result("finance_income", sign=-1)),
             *working,
-            ("prior_year", ("تسويات سنوات سابقة", "Prior-year adjustments"), -_entries(p, "prior_year"), ["retained_earnings"]),
-            ("unexplained", ("حركة على الأرباح المبقاة تحتاج توضيحًا", "Movement in retained earnings that needs explaining"), unexplained_equity(p, mapping), ["retained_earnings"]),
-            ("zakat_paid", ("زكاة مدفوعة", "Zakat paid"), r["zakat"] - d["zakat_payable"], ["zakat", "zakat_payable"]),
+            ("prior_year", ("تسويات سنوات سابقة", "Prior-year adjustments"), [Part("entry", "prior_year", -1)]),
+            ("unexplained", ("حركة على الأرباح المبقاة تحتاج توضيحًا", "Movement in retained earnings that needs explaining"), _UNEXPLAINED),
+            ("zakat_paid", ("زكاة مدفوعة", "Zakat paid"), [*result("zakat"), *change("zakat_payable")]),
         ],
     )  # fmt: skip
     section(
@@ -340,22 +416,90 @@ def cash_flows(p: Period, mapping: dict[str, str]) -> list[dict] | None:
         ("صافي النقد من الأنشطة الاستثمارية", "Net cash from investing activities"),
         investing,
     )
-    rou = d["rou_cost"] + d["rou_depreciation"] + rou_charge  # new, changed and ended contracts: no cash moves
-    lease = -(d["lease_current"] + d["lease_non_current"]) - lease_interest - rou
+    borrowed = [*change("loans_current", "loans_non_current"), Part("entry", "asset_financed", -1)]
+    if any(e.kind == "loans_received" for e in p.entries):
+        loans = [
+            ("loans_received", ("متحصلات من قروض", "Proceeds from loans"), [Part("entry", "loans_received")]),
+            ("loans_repaid", ("سداد قروض", "Repayment of loans"), [*borrowed, Part("entry", "loans_received", -1)]),
+        ]
+    else:
+        loans = [("loans", ("قروض، بالصافي", "Loans, net"), borrowed)]
+    # New, changed and ended contracts move the asset and the liability together, and no cash
+    contracts = [*change("rou_cost", "rou_depreciation"), *result(*rou_lines)]
     section(
         "financing",
         ("التدفقات النقدية من الأنشطة التمويلية", "Cash flows from financing activities"),
         ("صافي النقد من الأنشطة التمويلية", "Net cash from financing activities"),
         [
-            ("loans", ("قروض، بالصافي", "Loans, net"), -d["loans_current"] - d["loans_non_current"], ["loans_current", "loans_non_current"]),
-            ("leases", ("مدفوعات عقود الإيجار", "Lease payments"), lease, ["lease_current", "lease_non_current", "rou_cost", "rou_depreciation"]),
-            ("dividends", ("توزيعات أرباح مدفوعة", "Dividends paid"), -_entries(p, "dividends") - d["dividends_payable"], ["dividends_payable"]),
-            ("capital", ("زيادة (تخفيض) رأس المال", "Capital increase (decrease)"), -d["capital"] - _entries(p, "capitalised"), ["capital"]),
-            ("partners", ("جاري الشركاء، بالصافي", "Partners' current accounts, net"), -d["partners_current"], ["partners_current"]),
+            *loans,
+            ("leases", ("مدفوعات عقود الإيجار", "Lease payments"), [*change("lease_current", "lease_non_current"), *result("finance_cost_lease"), *contracts]),
+            ("dividends", ("توزيعات أرباح مدفوعة", "Dividends paid"), [Part("entry", "dividends", -1), *change("dividends_payable")]),
+            ("capital", ("زيادة (تخفيض) رأس المال", "Capital increase (decrease)"), [*change("capital"), Part("entry", "capitalised", -1)]),
+            ("partners", ("جاري الشركاء، بالصافي", "Partners' current accounts, net"), change("partners_current")),
         ],
     )  # fmt: skip
-    change = sum(totals.values(), ZERO)
-    rows.append(row("cash_change", ("صافي التغير في النقد", "Net change in cash"), change, "subtotal"))
-    rows.append(row("cash_start", ("النقد في بداية الفترة", "Cash at the start of the period"), start.get("cash", ZERO), lines=["cash"]))
-    rows.append(row("cash_end", ("النقد في نهاية الفترة", "Cash at the end of the period"), start.get("cash", ZERO) + change, "total", lines=["cash"]))
+    moved = sum(totals.values(), ZERO)
+    rows.append(row("cash_change", ("صافي التغير في النقد", "Net change in cash"), moved, "subtotal"))
+    opening = add("cash_start", ("النقد في بداية الفترة", "Cash at the start of the period"), [Part("start", "cash")], always=True)
+    rows.append(row("cash_end", ("النقد في نهاية الفترة", "Cash at the end of the period"), opening + moved, "total", lines=["cash"], parts=[Part("end", "cash")]))
+    # IAS 7.43: what was bought or financed without cash is disclosed outside the statement
+    apart = [
+        ("nc_leases", ("إضافات أصول حق الاستخدام، بعد خصم العقود المنتهية", "Additions to right-of-use assets, less contracts ended"), [replace(x, sign=-x.sign) for x in contracts]),
+        ("nc_asset_payables", ("زيادة (نقص) المستحق لموردي الأصول", "Increase (decrease) in amounts owed for assets"), [Part("entry", "asset_payables")]),
+        ("nc_asset_receivables", ("زيادة (نقص) المتبقي على مشتري الأصول", "Increase (decrease) in amounts owed by buyers of assets"), [Part("entry", "asset_receivables")]),
+        ("nc_asset_financed", ("أصول موّلها قرض مباشرة", "Assets financed directly by a loan"), [Part("entry", "asset_financed")]),
+    ]  # fmt: skip
+    if any(total_of(parts) for _, _, parts in apart):
+        rows.append(row("non_cash", ("معاملات غير نقدية، ليست ضمن المبالغ أعلاه", "Non-cash transactions, not included above"), None, "heading"))
+        for key, title, parts in apart:
+            add(key, title, parts)
     return rows
+
+
+def _held(s: Snapshot, mapping: dict[str, str], line: str) -> dict[tuple[str, str], Decimal]:
+    """What makes up the balance of one line: accounts, moves between lines, and last year's profit not closed yet."""
+    out = {("account", a): v for a, v in s.accounts.items() if v and mapping[a] == line}
+    if s.closes_year and line == "retained_earnings":
+        out["figure", "unclosed_profit"] = -figures(replace(s, closes_year=False), mapping).profit_ytd
+    for e in s.reclasses:
+        if line in (e.from_line, e.to_line):
+            out["entry", e.id] = out.get(("entry", e.id), ZERO) + (e.amount if line == e.to_line else -e.amount)
+    return out
+
+
+def _figure(p: Period, mapping: dict[str, str], key: str) -> Decimal:
+    """An amount that another statement already explains."""
+    if key.startswith("profit_ytd"):
+        return figures(p.start if key == "profit_ytd_start" else p.end, mapping).profit_ytd
+    r = results(p, mapping) or {}
+    return _sum(r, *BEFORE_ZAKAT) if key == "profit_before_zakat" else sum(r.values(), ZERO)
+
+
+def details(p: Period, mapping: dict[str, str], parts: list[Part]) -> dict[tuple[str, str], tuple[Decimal, tuple[str, ...]]]:
+    """The accounts, entries and figures behind a row: (kind, id) -> its amount and, for an account, how it was read."""
+    end, start = comparable(p.end, p.start) if p.start else (p.end, None)
+    if any(x.source == "end" for x in parts) and not any(x.source == "start" for x in parts):
+        end = p.end  # a balance is shown as it stands; only a change needs both dates alike
+    found: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
+    for x in parts:
+        if x.source in ("end", "start"):
+            s = end if x.source == "end" else start
+            items = _held(s, mapping, x.key) if s else {}
+        elif x.source in ("debit", "credit"):
+            side = 0 if x.source == "debit" else 1
+            items = {("account", a): v[side] for a, v in (p.movements or {}).items() if v[side] and mapping[a] == x.key}
+        elif x.source == "result":
+            before = p.start.accounts if p.start and not p.start_is_year_start else {}
+            of_line = (a for a in {**p.end.accounts, **before} if mapping.get(a) == x.key)
+            items = {("account", a): v for a in of_line if (v := before.get(a, ZERO) - p.end.accounts.get(a, ZERO))}
+        elif x.source == "entry":
+            items = defaultdict(lambda: ZERO)
+            for e in p.entries:
+                if e.kind == x.key and x.line in (None, e.from_line):
+                    items["entry", e.id] += e.amount
+        else:
+            items = {("figure", x.key): _figure(p, mapping, x.key)}
+        for k, v in items.items():
+            found[k] += x.sign * v
+    read: dict[str, tuple[str, ...]] = {x.key: tuple(dict.fromkeys(y.source for y in parts if y.key == x.key)) for x in parts}
+    return {k: (v, read[mapping[k[1]]] if k[0] == "account" else ()) for k, v in found.items() if v}

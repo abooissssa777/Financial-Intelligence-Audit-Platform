@@ -354,6 +354,10 @@ class PartnerPlacement(Base):
     __table_args__ = (one_of("kind", PARTNER_KINDS),)
 
 
+# What the statements ask because balances cannot say it (engine/statements.py). The amount may be zero: "none"
+ANSWER_KINDS = ("asset_payables", "asset_receivables", "asset_financed", "loans_received", "lease_due", "loans_due")
+
+
 class StatementEntry(Base):
     """A documented decision about presentation. It never changes a posted balance, and is cancelled, not deleted."""
 
@@ -361,6 +365,7 @@ class StatementEntry(Base):
     id: Mapped[uuid.UUID] = pk()
     company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), index=True)
     kind: Mapped[str] = mapped_column(String(20))
+    starts: Mapped[date | None] = mapped_column(Date)  # an amount of a period, from here to as_of
     as_of: Mapped[date] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(MONEY)
     from_line: Mapped[str | None] = mapped_column(String(40))
@@ -371,7 +376,7 @@ class StatementEntry(Base):
     cancelled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
-        one_of("kind", ("reclass", "dividends", "prior_year", "capitalised")),
+        one_of("kind", ("reclass", "dividends", "prior_year", "capitalised", *ANSWER_KINDS)),
         CheckConstraint("(kind = 'reclass') = (from_line IS NOT NULL AND to_line IS NOT NULL)", name="lines"),
     )
 

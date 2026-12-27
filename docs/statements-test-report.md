@@ -33,4 +33,21 @@ statements in every build (`desktop/try_installed.py`).
   balances at that date are imported.
 - Quarters and months need a trial balance from the start of the year to the end of each one.
 - The direct cash flow method and the notes that need individual entries wait for the general ledger.
-- The current part of leases and loans is entered as an explanation; the program does not work it out.
+- The current part of leases and loans is entered by the user; the program does not work it out from a payment schedule.
+- Advances paid to asset suppliers, and interest added to a loan balance without being paid, are not separated in the cash flows.
+
+## Version 1.5.0
+
+All 164 backend tests pass, run on 2026-12-27. Amounts owed, loans and current parts in these tests are made up.
+
+| Checked | Result |
+| --- | --- |
+| 200 of assets bought with 80 owed at the end and 15 at the start: 135 paid; suppliers corrected by the same 65 | passed |
+| Sale of 55 with 25 not collected: 30 received; the change in cash is the same with and without the answers | passed |
+| Loan of 500 that becomes 720 with 400 in cash and 100 paid straight to a seller: 280 repaid, no asset purchase in cash | passed |
+| Current part of a lease set, changed, repeated, and refused when larger than the liability | passed |
+| One date without the other changes nothing and is still asked for; a new answer keeps the old on record | passed |
+| The items behind every row of every statement add up to it, with and without movements, and for part of a year | passed |
+| Excel detail sheets in both languages: each line's items add up to its figure and agree with the statement | passed |
+| Clearing one company empties every table it has, leaves another company untouched, and restores the write protection | passed |
+| Clearing everything returns to the first run; when the backup fails nothing is cleared | passed |

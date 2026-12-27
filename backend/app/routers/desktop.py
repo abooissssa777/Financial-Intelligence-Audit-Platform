@@ -1,23 +1,34 @@
-"""First run and password recovery on a personal computer, where no administrator exists to do either.
+"""First run, password recovery and starting over on a personal computer, where no administrator exists to do them.
 
 Mounted only when FIN_DESKTOP is set; a hosted server never exposes these routes."""
 
+import logging
 import secrets
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from .. import audit
 from ..config import get_settings
 from ..db import get_db
 from ..errors import fail
-from ..models import Company, Membership, Role, User
-from ..security import check_new_password, close_sessions, current_user, hash_password, verify_password
+from ..models import AuditLog, Base, Company, ImportBatch, ImportRow, Membership, Role, User
+from ..security import (
+    COOKIE,
+    check_new_password,
+    close_sessions,
+    current_user,
+    hash_password,
+    system_admin,
+    verify_password,
+)
 from .auth import profile, start_session
 
+log = logging.getLogger("desktop")
 router = APIRouter(prefix="/api/desktop", tags=["desktop"])
 
 # No 0/O, 1/I/L or U, so a code copied by hand reads back correctly
@@ -127,3 +138,52 @@ def replace_code(
     audit.record(db, request, "auth.recovery_code_replaced", "user", user.id, user_id=user.id)
     db.commit()
     return {"recovery_code": code}
+
+
+class ResetIn(BaseModel):
+    password: str
+    company_id: uuid.UUID | None = None  # None clears the whole program
+
+
+KEPT = {Membership.__table__, AuditLog.__table__}  # who may open the company, and the record of what was done
+
+
+@router.post("/reset")
+def reset(
+    body: ResetIn, request: Request, response: Response, user: User = Depends(system_admin), db: Session = Depends(get_db)
+):
+    """Empty one company, or return the program to its first run. A backup comes first, and without one nothing is cleared."""
+    if not verify_password(user.password_hash, body.password):
+        raise fail(422, "current_password_wrong")
+    company = db.get(Company, body.company_id) if body.company_id else None
+    if body.company_id and not company:
+        raise fail(404, "not_found")
+    try:
+        backup = request.app.state.backup()
+    except Exception:
+        log.exception("no backup, so nothing was cleared")
+        raise fail(503, "backup_failed") from None
+
+    tables = [t for t in reversed(Base.metadata.sorted_tables) if company is None or (t not in KEPT and "company_id" in t.c)]
+    db.execute(text("SET LOCAL lock_timeout = '20s'"))
+    # Posted figures are protected against change by triggers. They are set aside for this transaction only
+    guarded = [*tables, ImportRow.__table__] if company else tables
+    for t in guarded:
+        db.execute(text(f'ALTER TABLE "{t.name}" DISABLE TRIGGER USER'))
+    for t in tables:
+        if company and t.name == ImportBatch.__tablename__:
+            batches = select(ImportBatch.id).where(ImportBatch.company_id == company.id)
+            db.execute(delete(ImportRow).where(ImportRow.batch_id.in_(batches)))
+        db.execute(t.delete().where(t.c.company_id == company.id) if company else t.delete())
+    for t in guarded:
+        db.execute(text(f'ALTER TABLE "{t.name}" ENABLE TRIGGER USER'))
+    if company:
+        audit.record(
+            db, request, "company.reset", "company", company.id, user_id=user.id, company_id=company.id,
+            after={"backup": backup},
+        )  # fmt: skip
+    else:
+        response.delete_cookie(COOKIE)
+    db.commit()
+    log.info("cleared %s after backup %s", company.id if company else "everything", backup)
+    return {"backup": backup}

@@ -15,6 +15,9 @@ has their own books on their own computer; nothing is shared or sent anywhere.
   uninstalling leaves them in place.
 - A copy is taken on the first opening of each day, in `backups` in the same folder; the newest 14 stay. They protect
   against mistakes, not against losing the disk. There is no restore button yet: use `pg_restore`.
+- *Administration* can clear one company or return the program to its first run. It asks for the password and first saves
+  `before-reset-<time>.dump` in `backups`, which the daily clean-up leaves alone. Without that copy nothing is cleared.
+  A hosted server has no such button.
 - The build is `.github/workflows/windows.yml`. It installs the result on Windows and works through it with
   `desktop/try_installed.py`, then keeps it as the run's `installer` artifact. Before a new version, raise `VERSION` there.
 
@@ -79,6 +82,16 @@ Every posted amount links back to its file, sheet, row and cell.
    difference between two year-to-date trial balances, so both must be posted.
 4. **Settle the points listed above the statements**, such as a movement in retained earnings nobody explained. An
    explanation has a reason and an author, changes presentation only, and is cancelled rather than deleted.
+
+5. **Answer what balances cannot say**, in *Assets, loans and leases*: amounts owed to asset suppliers and by buyers of
+   assets at both ends of the period, loan money received, assets a loan paid for directly, and the part of leases and
+   loans due within a year. Nothing is assumed: until answered, the statements stay a draft and say what is missing. Zero
+   means none. Answers move amounts between operating, investing and financing or between current and non-current, never
+   the change in cash. IAS 7.43 transactions are listed under the cash flows.
+
+The Excel file has a detail sheet for each statement: every line opens to its accounts, the balances moved by the partner
+lists, and the explanations and answers, with a live total checked against the statement. Another sheet lists every
+account with its line.
 
 Financial position compares with the previous year end (IAS 34) or, by choice, the same date last year; the others with
 the same period last year. Every figure opens to its accounts and the source row in the file. Cash flows use the indirect

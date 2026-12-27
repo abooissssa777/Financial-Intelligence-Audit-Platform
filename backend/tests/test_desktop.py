@@ -1,13 +1,21 @@
 """The routes and guards that exist only in the installed program."""
 
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from app import main
 from app.config import get_settings
+from app.db import get_engine
+from app.models import Base
 from app.routers import desktop
 
 from .conftest import PASSWORD
+from .test_flow import map_file, post_chart, ready, upload, year
+from .test_statements import ledger
 
 SETUP = {"full_name": "محمد", "email": "Me@x.sa", "password": PASSWORD, "company_ar": "النخيل", "company_en": "Palm"}
 
@@ -57,6 +65,86 @@ def test_recovery_code_works_once(local):
     fresh = local.post("/api/desktop/recovery-code", json={"current": login["password"]}).json()["recovery_code"]
     assert local.post("/api/desktop/recover", json=body | {"code": r.json()["recovery_code"]}).status_code == 401
     assert local.post("/api/desktop/recover", json=body | {"code": fresh}).status_code == 200
+
+
+def fill(http) -> str:
+    """One company with a chart, a posted trial balance, customer balances and an answer. Everything is fictional."""
+    [company] = http.get("/api/auth/me").json()["companies"]
+    path = f"/companies/{company['id']}"
+
+    def call(method, url, expect=200, **kw):
+        r = http.request(method, f"/api{url}", **kw)
+        assert r.status_code == expect, (url, r.status_code, r.text[:500])
+        return r.json()
+
+    w = type("One", (), {"acc": staticmethod(call), "mgr": staticmethod(call), "path": path})
+    december = year(w)[-1]
+    post_chart(w)
+    partner = map_file(call, path, upload(call, path, ledger([("مؤسسة أ", 10)], 10), "customer_balances"), period_id=december["id"])
+    for batch in (ready(w, december), partner):
+        call("POST", f"{path}/imports/{batch['id']}/submit")
+        call("POST", f"{path}/imports/{batch['id']}/approve", json={})
+    answer = {"kind": "lease_due", "as_of": "2025-12-31", "amount": "5"}
+    call("PUT", f"{path}/statement-answers", json={"answers": [answer], "reason": "made-up"})
+    call("PUT", f"{path}/partner-balances/placement", json={"kind": "customer_balances", "names": ["مؤسسة أ"], "line": "customer_advances"})
+    return company["id"]
+
+
+def rows(company: str | None = None) -> dict[str, int]:
+    with get_engine().connect() as c:
+        tables = [t for t in Base.metadata.sorted_tables if company is None or "company_id" in t.c]
+        where = lambda t: "" if company is None else f" WHERE company_id = '{company}'"
+        return {t.name: c.execute(text(f"SELECT count(*) FROM {t.name}{where(t)}")).scalar() for t in tables}
+
+
+def test_reset_one_company(local):
+    local.post("/api/desktop/setup", json=SETUP)
+    first = fill(local)
+    backups = []
+    local.app.state.backup = lambda: backups.append(rows()) or "copy.dump"
+    # A second company must not lose anything
+    other = local.post("/api/admin/companies", json={"code": "2", "name_ar": "ب", "name_en": "B", "require_separate_approver": False}).json()["id"]
+    me = local.get("/api/auth/me").json()["id"]
+    local.put(f"/api/admin/users/{me}/companies/{other}", json={"role": "financial_manager"})
+    local.put(f"/api/admin/users/{me}/companies/{first}", json={"role": None})
+    assert fill(local) == other
+    local.put(f"/api/admin/users/{me}/companies/{first}", json={"role": "financial_manager"})
+    before = rows(other)
+    assert all(before.values()), before  # nothing in this test is empty, so nothing is missed below
+
+    body = {"password": PASSWORD, "company_id": first}
+    assert local.post("/api/desktop/reset", json=body | {"password": "wrong"}).status_code == 422
+    assert local.post("/api/desktop/reset", json=body | {"company_id": str(uuid.uuid4())}).status_code == 404 and not backups
+    assert local.post("/api/desktop/reset", json=body).json() == {"backup": "copy.dump"} and len(backups) == 1
+    left = rows(first)
+    assert {t for t, n in left.items() if n} == {"memberships", "audit_log"} and rows(other) == before
+    assert local.get(f"/api/companies/{first}/audit-log").json()[0]["action"] == "company.reset"
+    with pytest.raises(DBAPIError, match="append-only"), get_engine().begin() as c:
+        c.execute(text("DELETE FROM trial_balance_lines"))
+    with pytest.raises(DBAPIError, match="frozen"), get_engine().begin() as c:
+        c.execute(text("DELETE FROM import_rows"))
+    # The emptied company works again from the start
+    local.put(f"/api/admin/users/{me}/companies/{other}", json={"role": None})
+    assert fill(local) == first
+
+
+def test_reset_everything(local):
+    local.post("/api/desktop/setup", json=SETUP)
+    fill(local)
+
+    def broken():
+        raise OSError("disk full")
+
+    local.app.state.backup = broken
+    before = rows()
+    assert local.post("/api/desktop/reset", json={"password": PASSWORD}).status_code == 503 and rows() == before
+    local.app.state.backup = lambda: "copy.dump"
+    local.post("/api/admin/users", json={"email": "b@x.sa", "full_name": "B", "password": PASSWORD})
+    assert local.post("/api/desktop/reset", json={"password": PASSWORD}).status_code == 200
+    assert not any(rows().values())
+    assert local.get("/api/auth/me").status_code == 401 and local.get("/api/desktop/status").json() == {"needs_setup": True}
+    assert local.post("/api/desktop/setup", json=SETUP).status_code == 201
+    fill(local)
 
 
 def test_wrong_codes_lock_the_account(local):

@@ -182,7 +182,34 @@ class Books:
         balances = (opening if opening is not None else closing) if year_end else (closing if closing is not None else opening)
         if balances is None:
             return None
-        return st.Snapshot(balances, self._reclasses(day, balances), closes_year=year_end)
+        s = st.Snapshot(balances, self._reclasses(day, balances), closes_year=year_end)
+        for kind in st.DUE_KINDS:
+            if (e := self.answer(kind, day)) and (moved := st.due_within_year(s, self.mapping, str(e.id), kind, e.amount)):
+                s.reclasses.append(moved)
+        return s
+
+    def answer(self, kind: str, day: date, starts: date | None = None) -> StatementEntry | None:
+        """What the user said about a date, or about the whole of a period. None means nobody has said it."""
+        return next((e for e in self.entries if (e.kind, e.as_of, e.starts) == (kind, day, starts)), None)
+
+    def flow_answers(self, kind: str, start: date, end: date) -> list[StatementEntry]:
+        """The answer for this period, or those of shorter periods that together cover it exactly. Otherwise none."""
+        out = []
+        while start <= end:
+            inside = [e for e in self.entries if e.kind == kind and e.starts == start and e.as_of <= end]
+            if not inside:
+                return []
+            out.append(max(inside, key=lambda e: e.as_of))
+            start = out[-1].as_of + DAY
+        return out
+
+    def _about_cash(self, start: date, end: date) -> list[st.Entry]:
+        out = []
+        for kind in st.OWED_KINDS:
+            before, after = self.answer(kind, start - DAY), self.answer(kind, end)
+            if before and after:  # one date alone says nothing about the change
+                out += [st.Entry(str(after.id), kind, after.amount, after.from_line), st.Entry(str(before.id), kind, -before.amount, before.from_line)]
+        return out + [st.Entry(str(e.id), k, e.amount) for k in st.FLOW_KINDS for e in self.flow_answers(k, start, end)]
 
     def _reclasses(self, day: date, balances: dict[str, Decimal]) -> list[st.Entry]:
         out = [st.reclass(str(e.id), e.from_line, e.to_line, e.amount) for e in self.entries if e.kind == "reclass" and e.as_of == day]
@@ -233,14 +260,14 @@ class Books:
             return None
         at_year_start = start == year.start_date
         entries = [
-            st.Entry(str(e.id), e.kind, e.amount) for e in self.entries if e.kind != "reclass" and start <= e.as_of <= end
+            st.Entry(str(e.id), e.kind, e.amount) for e in self.entries if e.kind in st.EQUITY_KINDS and start <= e.as_of <= end
         ]
         return st.Period(
             end=self.snapshot(end),
             start=self.snapshot(start - DAY, year_end=at_year_start, prefer=self.tbs[end] if at_year_start else None),
             start_is_year_start=at_year_start,
             movements=self.movements(start, end),
-            entries=entries,
+            entries=entries + self._about_cash(start, end),
         )
 
     # ---- choices offered to the user
@@ -280,8 +307,33 @@ def _merge(columns: list[list[dict] | None]) -> list[dict]:
             at = i + 1
     for r in rows:
         r.pop("value")
+        r.pop("parts")
         r["values"] = [None if r["kind"] == "heading" else money(v) for v in r["values"]]
     return rows
+
+
+@dataclass
+class Columns:
+    """The periods and dates one report is made of."""
+
+    now: st.Period
+    before: st.Period | None  # the same period last year
+    whole: st.Period | None  # the year to date, when the period starts later than the year
+    other: st.Snapshot | None  # the comparative financial position
+    other_day: date
+    year_start: date
+
+
+def columns(books: Books, start: date, end: date, compare: str) -> Columns | None:
+    p = books.period(start, end)
+    if p is None:
+        return None
+    year_start = books.tbs[end].year_start
+    before = books.period(_year_back(start - DAY) + DAY, _year_back(end))
+    whole = books.period(year_start, end) if start != year_start else None
+    if compare == "year_end":
+        return Columns(p, before, whole, (whole or p).start, year_start - DAY, year_start)
+    return Columns(p, before, whole, before and before.end, _year_back(end), year_start)
 
 
 def build(books: Books, start: date, end: date, compare: str = "year_end") -> dict | None:
@@ -290,18 +342,11 @@ def build(books: Books, start: date, end: date, compare: str = "year_end") -> di
     `compare` sets the date beside the financial position: "year_end", the end of the previous year as IAS 34 has it,
     or "last_year", the same date a year earlier. The other statements always compare with the same period last year.
     """
-    p = books.period(start, end)
-    if p is None:
+    c = columns(books, start, end, compare)
+    if c is None:
         return None
     m = books.mapping
-    year_start = books.tbs[end].year_start
-    before = books.period(_year_back(start - DAY) + DAY, _year_back(end))
-    whole = books.period(year_start, end) if start != year_start else None
-    # The day the comparative position is taken at, and its balances
-    at_year_end = compare == "year_end"
-    other_day = year_start - DAY if at_year_end else _year_back(end)
-    other = (whole.start if whole else p.start) if at_year_end else (before and before.end)
-
+    p, before, whole, other, other_day, year_start = c.now, c.before, c.whole, c.other, c.other_day, c.year_start
     used = [s for x in (p, before, whole) if x for s in (x.end, x.start) if s] + ([other] if other else [])
     movements = [x.movements for x in (p, before) if x and x.movements]
     open_ = st.unmapped(used, {}, m).union(*(st.unmapped([], v, m) for v in movements))
@@ -313,7 +358,8 @@ def build(books: Books, start: date, end: date, compare: str = "year_end") -> di
             "unmapped": [{"code": a.code, "name_ar": a.name_ar, "name_en": a.name_en} for a in found],
         }  # fmt: skip
 
-    issues = _check(books, p, before, other, end, other_day)
+    questions = _questions(books, c, start, end)
+    issues = _check(books, p, before, other, end, other_day) + _unanswered(books, c, questions, end)
     period = {"kind": "period", "start": start, "end": end}
     earlier = {"kind": "period", "start": _year_back(start - DAY) + DAY, "end": _year_back(end)}
     flows = [period, earlier]
@@ -341,13 +387,13 @@ def build(books: Books, start: date, end: date, compare: str = "year_end") -> di
         "blocked": False, "final": not any(i["severity"] in ("error", "warning") for i in issues), "issues": issues,
         "statements": statements, "accounts": _details(books, p, before, other),
         "entries": [entry_out(e) for e in books.entries if _year_back(start - DAY) <= e.as_of <= end],
-        "partner_splits": _splits(books, p.end, end),
+        "partner_splits": _splits(books, p.end, end), "questions": questions,
     }  # fmt: skip
 
 
 def entry_out(e: StatementEntry) -> dict:
     return {
-        "id": str(e.id), "kind": e.kind, "as_of": e.as_of, "amount": money(e.amount), "from_line": e.from_line,
+        "id": str(e.id), "kind": e.kind, "starts": e.starts, "as_of": e.as_of, "amount": money(e.amount), "from_line": e.from_line,
         "to_line": e.to_line, "reason": e.reason,
     }  # fmt: skip
 
@@ -355,7 +401,7 @@ def entry_out(e: StatementEntry) -> dict:
 def _equity(table: dict | None) -> dict | None:
     if table is None:
         return None
-    rows = [r | {"value": money(r["value"]), "cells": {k: money(v) for k, v in r["cells"].items()}} for r in table["rows"]]
+    rows = [{k: v for k, v in r.items() if k != "parts"} | {"value": money(r["value"]), "cells": {k: money(v) for k, v in r["cells"].items()}} for r in table["rows"]]
     return table | {"rows": rows}
 
 
@@ -424,8 +470,79 @@ def _check(books: Books, p: st.Period, before: st.Period | None, other: st.Snaps
         there = {e.kind for e in other.reclasses}
         if any(e.kind in partners.OPPOSITE and e.kind not in there for e in p.end.reclasses):
             issues.append(_issue("st_comparative_detail", "info"))
-    if f.position.get("lease_non_current") and not f.position.get("lease_current"):
-        issues.append(_issue("st_lease_split", "info"))
+    return issues
+
+
+OWED_LINES = {
+    "asset_payables": ("trade_payables", "accruals", "due_to_related", "other_current_liabilities", "other_non_current_liabilities"),
+    "asset_receivables": ("receivables_gross", "prepayments", "due_from_related", "other_current_assets", "other_non_current_assets"),
+}  # fmt: skip
+
+
+def _questions(books: Books, c: Columns, start: date, end: date) -> list[dict]:
+    """What the statements need and balances cannot say, with the answers so far. An amount of None is not answered."""
+    m, out = books.mapping, []
+    any_on = lambda x, *lines: bool(x) and any(
+        m.get(a) in lines for s in (x.end, x.start) if s for a, v in s.accounts.items() if v
+    ) or bool(x and any(m.get(a) in lines and (d or k) for a, (d, k) in (x.movements or {}).items()))
+
+    def ask(kind: str, column: int, days: list[tuple[date | None, date]], needed: bool, hint: Decimal | None = None) -> None:
+        fields = []
+        for starts, day in days:
+            found = books.answer(kind, day, starts)
+            total = books.flow_answers(kind, starts, day) if starts and not found else []
+            fields.append({
+                "starts": starts, "as_of": day, "line": found and found.from_line,
+                "amount": money(found.amount) if found else money(sum((e.amount for e in total), ZERO)) if total else None,
+            })  # fmt: skip
+        out.append({
+            "kind": kind, "column": column, "needed": needed and any(f["amount"] is None for f in fields), "fields": fields,
+            "hint": None if hint is None else money(hint), "lines": [{"code": x, "ar": LINES[x].ar, "en": LINES[x].en} for x in OWED_LINES.get(kind, ())],
+        })  # fmt: skip
+
+    spans = ((0, c.now, start, end), (1, c.before, _year_back(start - DAY) + DAY, _year_back(end)))
+    for n, x, first, last in spans:
+        if x is None or x.start is None:
+            continue
+        cash = {r["key"]: r["value"] for r in st.cash_flows(x, m) or []}
+        both = [(None, first - DAY), (None, last)]
+        if any_on(x, "ppe_cost", "cwip", "intangibles_cost"):
+            bought = cash.get("cf_capex", cash.get("cf_capex_net"))
+            ask("asset_payables", n, both, bool(bought), bought and abs(bought))
+            if sold := cash.get("cf_proceeds"):
+                ask("asset_receivables", n, both, True, sold)
+        if any_on(x, *st.DUE_KINDS["loans_due"]):
+            credits = sum((k for a, (_, k) in (x.movements or {}).items() if m.get(a) in st.DUE_KINDS["loans_due"]), ZERO)
+            ask("loans_received", n, [(first, last)], True, credits if x.movements else None)
+            ask("asset_financed", n, [(first, last)], False)
+    for n, s, day in ((0, c.now.end, end), (1, c.other, c.other_day)):
+        for kind, lines in st.DUE_KINDS.items() if s else ():
+            held = {x: -sum((v for a, v in s.accounts.items() if m.get(a) == x), ZERO) for x in lines}
+            if any(held.values()):
+                shown = st.figures(s, m).position
+                ask(kind, n, [(None, day)], bool(held[lines[0]]) and not shown.get(lines[1]), sum(held.values(), ZERO))
+    return out
+
+
+def _unanswered(books: Books, c: Columns, questions: list[dict], end: date) -> list[dict]:
+    """Questions still open, and answers the balances contradict. Nothing is assumed in their place."""
+    m, limit = books.mapping, books.company.balance_tolerance
+    issues = [_issue(f"st_ask_{q['kind']}", amount=q["hint"]) for q in questions if q["needed"] and q["column"] == 0]
+    if any(q["needed"] and q["column"] == 1 for q in questions):
+        issues.append(_issue("st_ask_comparative", "info"))
+    for q in questions:
+        for f in q["fields"]:
+            if not f["amount"] or f["starts"]:
+                continue
+            day, due = f["as_of"], st.DUE_KINDS.get(q["kind"])
+            shown = st.figures(books.snapshot(day), m).position
+            held = abs(sum((shown.get(x, ZERO) for x in due or (f["line"],)), ZERO))
+            if Decimal(f["amount"]) > held + limit:
+                issues.append(_issue("st_over_due" if due else "st_over_line", amount=f["amount"], held=money(held), day=str(day)))
+    for x, day in ((c.now, end), (c.before, _year_back(end))):
+        repaid = next((r["value"] for r in (x and st.cash_flows(x, m)) or [] if r["key"] == "cf_loans_repaid"), ZERO)
+        if repaid > limit:
+            issues.append(_issue("st_loans_exceed", amount=money(repaid), day=str(day)))
     return issues
 
 
@@ -464,7 +581,7 @@ def _details(books: Books, p: st.Period, before: st.Period | None, other: st.Sna
         x = books.accounts[a]
         out.append({
             "id": a, "code": x.code, "name_ar": x.name_ar, "name_en": x.name_en, "line": line,
-            "values": [money(v) for v in values], "start": None if flow else money(at_start),
+            "values": [money(v) for v in values], "start": None if flow else money(at_start), "closing": money(now),
             "batch_id": str(end_tb.batch_id) if a in end_tb.rows else None, "source_row_id": end_tb.rows.get(a),
             "differs": differs(line, x.type, x.section),
         })  # fmt: skip
