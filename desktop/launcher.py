@@ -234,23 +234,33 @@ class Host:
             window = webview.create_window("PDF", url=f"{self.address}api/desktop/print/{token}", hidden=True)
             try:
                 end = time.monotonic() + 60
-                while True:
-                    ready = self.devtools(window, "Runtime.evaluate", {
-                        "expression": "document.fonts.ready.then(() => document.readyState + ' ' + location.pathname)",
-                        "awaitPromise": True,
-                    })  # fmt: skip
-                    if ready and ready["result"].get("value", "").startswith("complete /api/desktop/print/"):
-                        break
+                while not self.shown(window):
                     if time.monotonic() > end:
                         raise TimeoutError("the page did not open")
                     time.sleep(0.1)
+                log.info("report page ready")
                 made = self.devtools(window, "Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
+                log.info("report printed")
                 return base64.b64decode(made["data"])
             finally:
                 self.pages.pop(token, None)
                 window.destroy()
 
-    def devtools(self, window, method: str, params: dict) -> dict | None:
+    def shown(self, window) -> bool:
+        """Whether the report and its fonts have loaded. A question asked while the window moves from its blank page to the
+        report is refused or never answered, so it does not wait for anything in the page and is simply asked again."""
+        question = (
+            "document.body && document.body.offsetHeight,"  # laying the page out is what starts its fonts loading
+            "[document.readyState, document.fonts.status, location.pathname].join(' ')"
+        )
+        try:
+            answer = self.devtools(window, "Runtime.evaluate", {"expression": question}, 5)
+        except Exception as e:
+            log.info("report page not ready: %s", type(e).__name__)
+            return False
+        return bool(answer) and answer["result"].get("value", "").startswith("complete loaded /api/desktop/print/")
+
+    def devtools(self, window, method: str, params: dict, timeout: float = 120) -> dict | None:
         """One DevTools command to a window. None while it is still starting."""
 
         def start(form):
@@ -259,7 +269,7 @@ class Host:
 
         if not (window.native and (task := self.on_screen(window, start))):
             return None
-        end = time.monotonic() + 120
+        end = time.monotonic() + timeout
         while not task.IsCompleted:
             if time.monotonic() > end:
                 raise TimeoutError(method)
