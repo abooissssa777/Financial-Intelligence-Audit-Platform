@@ -1,13 +1,13 @@
-"""Install the program silently, use it the way a person does, and check it on the way out. Runs on Windows in CI.
+"""Install the program silently, use it the way a person does, and check it on the way out. Runs on Windows and macOS in CI.
 
-python desktop/try_installed.py FinPlatform-Setup.exe
+python desktop/try_installed.py FinPlatform-Setup.exe      (or FinPlatform.dmg)
 Figures come from backend/tests/workbooks.py and are fictional. Screenshots go to evidence/."""
 
-import ctypes
 import io
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -230,12 +230,13 @@ def identity(page):
 
 
 def files(page, save):
-    """The statements as PDF, the dashboard as PDF and as a page. `save(click, name)` presses, answers "save as" and returns the file."""
+    """The statements as PDF, the dashboard as PDF and as a page. `save(click, name)` presses, and returns what the browser downloaded."""
     from pypdf import PdfReader
 
     page.get_by_role("link", name="القوائم المالية", exact=True).first.click()
     made = save(lambda: page.get_by_role("button", name="تنزيل PDF").click(), "القوائم.pdf")
     pages = PdfReader(made).pages
+    assert pages[0].mediabox.height > pages[0].mediabox.width, "not a sheet of paper"
     assert len(pages) == 5 and NET_PROFIT in "".join(p.extract_text() for p in pages), len(pages)
     page.get_by_role("link", name="لوحة المؤشرات").click()
     made = save(lambda: page.get_by_role("button", name="تنزيل PDF").click(), "لوحة.pdf")
@@ -255,7 +256,7 @@ def sign_in(page):
 def save_backup(page, save) -> Path:
     page.get_by_role("link", name="الإدارة", exact=True).click()
     made = save(lambda: page.get_by_role("button", name="حفظ نسخة احتياطية").click(), "نسختي.dump")
-    expect(page.get_by_text("حُفظت النسخة هنا")).to_be_visible(timeout=60_000)
+    expect(page.get_by_text("نزلت النسخة")).to_be_visible(timeout=60_000)
     return made
 
 
@@ -285,14 +286,72 @@ def check_books(page):
     expect(page.get_by_text(CLOSING).first).to_be_visible(timeout=30_000)
 
 
-# ---- Windows only from here ----
+# ---- what differs between the two systems
 
-APP = Path(os.environ.get("ProgramFiles", "")) / "FinPlatform" / "FinPlatform.exe"
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    APP = Path(os.environ["ProgramFiles"]) / "FinPlatform" / "FinPlatform.exe"
+    PG_RESTORE = APP.parent / "pgsql/bin/pg_restore.exe"
+    HOME = Path("C:/Users/محمد تجربة")
+else:
+    BUNDLE = Path("/Applications/FinPlatform.app")
+    APP = BUNDLE / "Contents/MacOS/FinPlatform"
+    PG_RESTORE = BUNDLE / "Contents/Resources/pgsql/bin/pg_restore"
+    HOME = Path("/tmp/محمد تجربة")
 
 
-def running(image: str) -> list[int]:
-    out = subprocess.run(["tasklist", "/fi", f"imagename eq {image}", "/fo", "csv", "/nh"], capture_output=True).stdout
-    return [int(m) for m in re.findall(rb'^"[^"]*","(\d+)"', out, re.M)]
+def out(*args) -> str:
+    return subprocess.run(list(map(str, args)), capture_output=True, check=False).stdout.decode("utf-8", "replace")
+
+
+def running(name: str) -> list[int]:
+    if WINDOWS:
+        return [int(m) for m in re.findall(r'^"[^"]*","(\d+)"', out("tasklist", "/fi", f"imagename eq {name}.exe", "/fo", "csv", "/nh"), re.MULTILINE)]
+    return [int(x) for x in out("pgrep", "-x", name).split()]
+
+
+def own_postgres() -> bool:
+    if WINDOWS:
+        return "FinPlatform" in out("powershell", "-NoProfile", "-Command", "(Get-Process postgres -ErrorAction SilentlyContinue).Path")
+    return bool(out("pgrep", "-f", f"{BUNDLE}/Contents/Resources/pgsql/bin/postgres"))
+
+
+def books() -> Path:
+    if WINDOWS:
+        return next((Path(os.environ["ProgramData"]) / "FinPlatform").iterdir())
+    return Path.home() / "Library/Application Support/FinPlatform"
+
+
+def install(setup: str):
+    if WINDOWS:
+        subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=600)
+    else:
+        disk = Path("/tmp/finplatform-disk")
+        subprocess.run(["hdiutil", "attach", setup, "-nobrowse", "-mountpoint", disk], check=True, stdout=subprocess.DEVNULL)
+        shutil.rmtree(BUNDLE, ignore_errors=True)
+        subprocess.run(["ditto", disk / BUNDLE.name, BUNDLE], check=True)
+        subprocess.run(["hdiutil", "detach", disk], check=True, stdout=subprocess.DEVNULL)
+    assert APP.exists()
+
+
+def private(folder: Path):
+    """Only this computer reaches the program, and only this account reads the books."""
+    if WINDOWS:
+        listening = out(
+            "powershell", "-NoProfile", "-Command",
+            "Get-NetTCPConnection -State Listen | Where-Object { (Get-Process -Id $_.OwningProcess).Path "
+            "-like '*FinPlatform*' } | ForEach-Object LocalAddress",
+        ).split()  # fmt: skip
+        access = out("icacls", folder)
+        assert "Everyone" not in access and "BUILTIN\\Users" not in access, access
+    else:
+        ours = ",".join(map(str, running("FinPlatform") + running("postgres")))
+        listening = [x.rsplit(":", 1)[0] for x in re.findall(r"TCP (\S+) \(LISTEN\)", out("lsof", "-nP", "-a", "-p", ours, "-iTCP", "-sTCP:LISTEN"))]
+        assert folder.stat().st_mode & 0o077 == 0
+    assert len(listening) >= 2 and set(listening) == {"127.0.0.1"}, listening
+
+
+# ---- the same on both
 
 
 def until(what, test, seconds=60):
@@ -304,247 +363,161 @@ def until(what, test, seconds=60):
     raise AssertionError(f"timed out: {what}")
 
 
-def answer_save_dialog(target: Path):
-    """Type a path into Windows' own "save as" window and accept it, as a person would."""
-    user32 = ctypes.windll.user32
-    user32.SendMessageW.argtypes = user32.PostMessageW.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p)
-    for f in (user32.GetDlgCtrlID, user32.IsWindowVisible, user32.IsWindow):
-        f.argtypes = (ctypes.c_void_p,)
-    ours = set(running("FinPlatform.exe"))
-    callback = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+def ended():
+    until("the program and its database stopped", lambda: not running("FinPlatform") and not own_postgres())
 
-    def name(handle) -> str:
-        text = ctypes.create_unicode_buffer(100)
-        user32.GetClassNameW(ctypes.c_void_p(handle), text, 100)
-        return text.value
 
-    def text(handle) -> str:
-        out = ctypes.create_unicode_buffer(500)
-        user32.SendMessageW(handle, 0x000D, 500, ctypes.cast(out, ctypes.c_void_p))  # WM_GETTEXT
-        return out.value
+def begin(page):
+    """Open the program from its icon and go to the page it opens."""
+    env = dict(os.environ)
+    if WINDOWS:  # an Arabic account name puts every profile path outside ASCII
+        for name in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
+            (HOME / name).mkdir(parents=True, exist_ok=True)
+            env[name] = str(HOME / name)
+    address = lambda: (books() / "address.txt") if books_exist() else None
+    if left := address():  # by a crash; the program clears it too, but later than this looks
+        left.unlink(missing_ok=True)
+    started = time.monotonic()
+    if WINDOWS:
+        subprocess.Popen([APP], env=env)
+    else:
+        subprocess.run(["open", BUNDLE], check=True)
+    until("the address", lambda: (a := address()) and a.exists() and a.read_text(), 90)
+    page.goto(address().read_text())
+    shot(page, "0-first-moment")
+    expect(page.locator("#root > *").first).to_be_visible(timeout=180_000)  # the waiting page turns into the program by itself
+    print(f"ready in {time.monotonic() - started:.1f} s")
 
-    def each(list_windows) -> list[int]:
-        found = []
-        list_windows(callback(lambda handle, _: found.append(handle) or True))
-        return found
 
-    def parts(top) -> list[int]:
-        return each(lambda c: user32.EnumChildWindows(ctypes.c_void_p(top), c, None))
-
-    def dialogs() -> list[int]:
-        found = []
-        for top in each(lambda c: user32.EnumWindows(c, None)):
-            owner = ctypes.c_ulong()
-            user32.GetWindowThreadProcessId(ctypes.c_void_p(top), ctypes.byref(owner))
-            if owner.value in ours and name(top) == "#32770" and user32.IsWindowVisible(top):
-                found.append(top)
-        return found
-
-    def pick(top, kind: str, number: int) -> int | None:
-        found = [h for h in parts(top) if name(h) == kind]
-        return next((h for h in found if user32.GetDlgCtrlID(h) == number), None)
-
-    def ready() -> bool:
-        return any(pick(top, "Edit", 1001) and pick(top, "Button", 1) for top in dialogs())
-
-    def describe():
-        for top in dialogs():
-            print("window", repr(text(top)))
-            for h in parts(top):
-                if user32.IsWindowVisible(h):
-                    print("  ", name(h), user32.GetDlgCtrlID(h), repr(text(h)))
-
-    def answered() -> bool:
-        """Fill in the name and press Save, again if the window was not ready to take it. True once the window has gone."""
-        for top in dialogs():
-            field, button = pick(top, "Edit", 1001), pick(top, "Button", 1)
-            if field and button:
-                # Typed letter by letter: the window keeps its own suggestion when the text is merely replaced
-                user32.SendMessageW(field, 0x00B1, 0, -1)  # EM_SETSEL, everything
-                for letter in str(target):
-                    user32.SendMessageW(field, 0x0102, ord(letter), 1)  # WM_CHAR
-                time.sleep(1)
-                typed = text(field)
-                print("save window:", typed)
-                if typed == str(target):
-                    user32.PostMessageW(button, 0x00F5, None, None)  # BM_CLICK
-        time.sleep(2)
-        return not dialogs()
-
+def books_exist() -> bool:
     try:
-        until("the save window", ready, 60)
-        time.sleep(1)  # it is still filling in its own suggestion
-        until("the save window closed", answered, 30)
-    except AssertionError:
-        describe()
-        raise
+        return books().exists()
+    except (OSError, StopIteration):
+        return False
 
 
-def native_save(folder: Path):
+def quit_(page):
+    page.get_by_role("button", name="إغلاق البرنامج").click()
+    expect(page.get_by_text("أُغلق البرنامج")).to_be_visible()
+    ended()
+
+
+def crash():
+    for pid in running("FinPlatform"):
+        if WINDOWS:
+            subprocess.run(["taskkill", "/f", "/pid", str(pid)], check=True)
+        else:
+            os.kill(pid, signal.SIGKILL)
+    until("it is gone", lambda: not running("FinPlatform"))
+
+
+def downloads(page, folder: Path):
     folder.mkdir(parents=True, exist_ok=True)
 
     def save(click, name: str) -> Path:
-        target = folder / name
-        target.unlink(missing_ok=True)
-        started = time.time()
-        click()
-        answer_save_dialog(target)
-        try:
-            until(f"{name} saved", lambda: target.exists() and target.stat().st_size > 1000, 60)
-        except AssertionError:
-            for root in (folder.parent, Path.home() / "Downloads"):
-                print("new files:", [str(p) for p in root.rglob("*") if p.is_file() and p.stat().st_mtime > started][:40])
-            raise
-        time.sleep(1)
-        shutil.copy(target, EVIDENCE)
-        return target
+        with page.expect_download(timeout=90_000) as d:
+            click()
+        print("downloaded", d.value.suggested_filename)
+        d.value.save_as(folder / name)
+        shutil.copy(folder / name, EVIDENCE)
+        return folder / name
 
     return save
 
 
-class Window:
-    """The program's own window, driven through WebView2's debugging port."""
+def use(setup: str, page):
+    begin(page)
+    until("the computer's own browser opened", lambda: any(map(running, ("msedge", "chrome", "Safari", "Google Chrome"))), 30)
+    code = set_up(page)
+    work(page)
+    folder = books()
+    private(folder)
+    second = subprocess.run([APP], check=False, timeout=60)
+    assert second.returncode == 0 and len(running("FinPlatform")) == 1, (second, running("FinPlatform"))
+    print("PASS first run in the browser, import, approval, local only, a second opening joins the first")
 
-    def __init__(self, pw, home: Path):
-        # An Arabic account name puts every profile path outside ASCII
-        env = os.environ | {"FIN_TEST_WINDOW_PORT": "9333"}
-        for name in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
-            (home / name).mkdir(parents=True, exist_ok=True)
-            env[name] = str(home / name)
-        for name in ("Desktop", "Documents", "Downloads"):  # every real account has them, and the save window opens there
-            (home / "USERPROFILE" / name).mkdir(exist_ok=True)
-        self.started = time.monotonic()
-        self.process = subprocess.Popen([APP], env=env)
-        self.browser = self.error = None
+    crash()
+    begin(page)
+    check_books(page)  # still signed in, nothing lost
+    restore(folder, next((folder / "backups").glob("[0-9]*.dump")))
+    print("PASS books survive a crash; the daily backup restores")
 
-        def connect():
-            try:
-                self.browser = pw.chromium.connect_over_cdp("http://127.0.0.1:9333", timeout=2000)
-            except Exception as e:
-                self.error = e
-                assert self.process.poll() is None, "the program exited"
-                return False
-            if self.browser.contexts and self.browser.contexts[0].pages:
-                return True
-            self.browser.close()  # connected before the window had its page
-            return False
+    if WINDOWS:
+        install(setup)  # over the running program, which the installer closes
+        ended()
+    else:
+        quit_(page)
+        install(setup)
+    begin(page)
+    check_books(page)
+    page.get_by_role("button", name="تسجيل الخروج").click()
+    page.get_by_role("button", name="نسيت كلمة المرور").click()
+    page.locator("[name=email]").fill(EMAIL)
+    page.locator("[name=code]").fill(code)
+    page.locator("[name=new]").fill(PASSWORD)
+    page.get_by_role("button", name="تغيير كلمة المرور والدخول").click()
+    assert page.get_by_test_id("recovery-code").inner_text() != code
+    page.get_by_label("حفظت الرمز").check()
+    page.get_by_role("button", name="متابعة").click()
+    check_books(page)
+    print("PASS update keeps the books; password recovery")
 
-        try:
-            until("window", connect, 90)
-        except AssertionError:
-            print(self.error)
-            raise
-        self.page = self.browser.contexts[0].pages[0]
-        # Playwright takes every download for itself; the program has to show its own save window, as it does for a person
-        self.browser.new_browser_cdp_session().send("Browser.setDownloadBehavior", {"behavior": "default"})
-        self.page.wait_for_url("http://127.0.0.1:*/**", timeout=180_000)
-        print(f"ready in {time.monotonic() - self.started:.1f} s")
+    save = downloads(page, HOME / "ملفاتي")
+    identity(page)
+    mine = save_backup(page, save)
+    assert not list((folder / "backups").glob("saving-*"))
+    files(page, save)
+    print("PASS logo and colours; backup, statements and dashboard as downloads")
+    restore(folder, mine)
 
-    def close(self):
-        subprocess.run(["taskkill", "/pid", str(self.process.pid)], check=True)  # the same message as the X button
-        assert self.process.wait(60) == 0
-        until("database stopped", lambda: not own_postgres())
+    backup = Path(clear(page, company=True))
+    assert backup.parent == folder / "backups", backup
+    restore(folder, backup, live=False)
+    assert Path(clear(page, company=False)).exists() and backup.exists()
+    print("PASS one company and then everything cleared, each after a backup that restores")
+    bring_back(page, mine)
+    assert page.locator("aside img").get_attribute("src").startswith("data:image/png")
+    page.get_by_role("link", name="الإدارة", exact=True).click()
+    clear(page, company=True)
+    bring_back(page, None)
+    assert list((folder / "backups").glob("before-restore-*.dump"))
+    shot(page, "16-last")
+    quit_(page)
+    shot(page, "17-closed")
+    print("PASS a saved backup on a first run, and the program's own copy, both brought back; closed from the page")
 
-    def crash(self):
-        subprocess.run(["taskkill", "/f", "/pid", str(self.process.pid)], check=True)
-        self.process.wait(30)
-        until("window gone", lambda: not running("FinPlatform.exe"))
-
-
-def powershell(script: str) -> str:
-    return subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, check=True).stdout
-
-
-def own_postgres() -> bool:
-    return "FinPlatform" in powershell("(Get-Process postgres -ErrorAction SilentlyContinue).Path")
-
-
-def install(setup: str):
-    subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=600)
-    assert APP.exists()
+    begin(page)
+    if WINDOWS:  # removing it also closes it
+        subprocess.run([APP.parent / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES"], check=True)
+        until("program removed", lambda: not APP.exists())
+    else:  # the way the Dock's Quit and a shutdown ask
+        subprocess.run(["osascript", "-e", 'tell application id "sa.finplatform.desktop" to quit'], check=True, timeout=60)
+    ended()
+    assert (folder / "database" / "PG_VERSION").exists(), "the books are gone"
+    print("PASS closed by the system in order; the books stay")
 
 
 def main(setup: str):
     EVIDENCE.mkdir(exist_ok=True)
-    home = Path("C:/Users/محمد تجربة")
-    books = Path(os.environ["ProgramData"]) / "FinPlatform"
     try:
         install(setup)
         with sync_playwright() as pw:
-            w = Window(pw, home)
-            code = set_up(w.page)
-            work(w.page)
-            folder = next(books.iterdir())
-            listening = powershell(
-                "Get-NetTCPConnection -State Listen | Where-Object { (Get-Process -Id $_.OwningProcess).Path "
-                "-like '*FinPlatform*' } | ForEach-Object LocalAddress"
-            ).split()
-            assert len(listening) >= 2 and set(listening) == {"127.0.0.1"}, listening
-            access = subprocess.run(["icacls", folder], capture_output=True, text=True).stdout
-            assert "Everyone" not in access and "BUILTIN\\Users" not in access, access
-            second = subprocess.run([APP], timeout=60)
-            assert second.returncode == 0 and len(running("FinPlatform.exe")) == 1, (second, running("FinPlatform.exe"))
-            print("PASS first run, import, approval, local only, single window")
-
-            w.crash()
-            w = Window(pw, home)
-            check_books(w.page)  # still signed in, nothing lost
-            restore(folder, next((folder / "backups").glob("[0-9]*.dump")))
-            w.close()
-            print("PASS books survive a crash; the daily backup restores")
-
-            install(setup)
-            w = Window(pw, home)
-            check_books(w.page)
-            w.page.get_by_role("button", name="تسجيل الخروج").click()
-            w.page.get_by_role("button", name="نسيت كلمة المرور").click()
-            w.page.locator("[name=email]").fill(EMAIL)
-            w.page.locator("[name=code]").fill(code)
-            w.page.locator("[name=new]").fill(PASSWORD)
-            w.page.get_by_role("button", name="تغيير كلمة المرور والدخول").click()
-            assert w.page.get_by_test_id("recovery-code").inner_text() != code
-            w.page.get_by_label("حفظت الرمز").check()
-            w.page.get_by_role("button", name="متابعة").click()
-            check_books(w.page)
-            print("PASS update keeps the books; password recovery")
-
-            save = native_save(home / "ملفاتي")
-            identity(w.page)
-            mine = save_backup(w.page, save)
-            print("PASS a backup saved where the person chose")
-            files(w.page, save)
-            print("PASS logo and colours; statements and dashboard as PDF and HTML through the save window")
-            restore(folder, mine)
-
-            backup = Path(clear(w.page, company=True))
-            assert backup.parent == folder / "backups", backup
-            restore(folder, backup, live=False)
-            assert Path(clear(w.page, company=False)).exists() and backup.exists()
-            print("PASS one company and then everything cleared, each after a backup that restores")
-            bring_back(w.page, mine)
-            identity_kept = w.page.locator("aside img").get_attribute("src")
-            assert identity_kept.startswith("data:image/png")
-            w.page.get_by_role("link", name="الإدارة", exact=True).click()
-            clear(w.page, company=True)
-            bring_back(w.page, None)
-            assert list((folder / "backups").glob("before-restore-*.dump"))
-            w.close()
-            print("PASS a saved backup on a first run, and the program's own copy, both brought back from the interface")
-
-        subprocess.run([APP.parent / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES"], check=True)
-        until("program removed", lambda: not APP.exists())
-        assert (folder / "database" / "PG_VERSION").exists(), "uninstalling removed the books"
-        print("PASS uninstall keeps the books")
+            browser = pw.chromium.launch(channel="msedge") if WINDOWS else pw.webkit.launch()  # webkit is Safari's engine
+            page = browser.new_page(viewport={"width": 1280, "height": 820}, accept_downloads=True)
+            try:
+                use(setup, page)
+            except BaseException:
+                shot(page, "failure-page")
+                raise
+            finally:
+                browser.close()
     except BaseException:
-        from PIL import ImageGrab
-
-        ImageGrab.grab().save(EVIDENCE / "failure-screen.png")
-        for log in books.glob("*/logs/*"):
+        for log in (books() / "logs").glob("*") if books_exist() else ():
             print(f"---- {log.name}", log.read_text("utf-8", "replace")[-6000:], sep="\n")
         raise
     finally:
-        for log in books.glob("*/logs"):
-            shutil.copytree(log, EVIDENCE / "logs", dirs_exist_ok=True)
+        if books_exist():
+            shutil.copytree(books() / "logs", EVIDENCE / "logs", dirs_exist_ok=True)
 
 
 def restore(folder: Path, dump: Path, live: bool = True):
@@ -558,7 +531,7 @@ def restore(folder: Path, dump: Path, live: bool = True):
     with psycopg.connect(where + "postgres", autocommit=True) as c:
         c.execute("CREATE DATABASE restored")
         subprocess.run(
-            [APP.parent / "pgsql/bin/pg_restore.exe", "-h", "127.0.0.1", "-p", port, "-U", "fin", "-d", "restored",
+            [PG_RESTORE, "-h", "127.0.0.1", "-p", port, "-U", "fin", "-d", "restored",
              "--exit-on-error", dump], env=os.environ | {"PGPASSWORD": key}, check=True,
         )  # fmt: skip
         lines = "SELECT count(*), sum(closing_debit), sum(closing_credit) FROM trial_balance_lines"

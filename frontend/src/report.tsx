@@ -87,7 +87,7 @@ async function standalone(node: HTMLElement, kind: 'pdf' | 'html', title: string
   return `<!doctype html><html lang="${root.lang}" dir="${root.dir}" style="${root.style.cssText.replaceAll('"', "'")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head.outerHTML}<style>${await styles()}${paper(digits, page.querySelector('.lying') ? 'landscape' : 'portrait')}</style></head><body class="file-${kind}">${page.innerHTML}${kind === 'html' ? `<script>${BEHAVIOUR}</script>` : ''}</body></html>`
 }
 
-function saveAs(content: Blob, name: string) {
+export function saveAs(content: Blob, name: string) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(content)
   a.download = name
@@ -95,7 +95,7 @@ function saveAs(content: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
 }
 
-/** Without the Windows program, the browser itself makes the PDF from its print window. */
+/** Where the program cannot make a PDF by itself, the browser does from its print window. */
 function print(page: string) {
   const frame = document.createElement('iframe')
   frame.style.cssText = 'position:fixed;width:0;height:0;border:0'

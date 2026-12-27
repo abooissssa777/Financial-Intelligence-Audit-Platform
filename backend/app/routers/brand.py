@@ -84,14 +84,14 @@ def preview(body: ColoursIn, _: Scope = Depends(in_company("brand"))):
 
 @router.post("/reports")
 def report(body: ReportIn, request: Request, s: Scope = Depends(in_company("read")), db: Session = Depends(get_db)):
-    """Record that a report left the program. Only the Windows program turns the page into a PDF; elsewhere the browser prints it."""
+    """Record that a report left the program. The installed program turns the page into a PDF where it can; elsewhere the browser prints it."""
     content = None
     if body.format == "pdf":
-        host = getattr(request.app.state, "host", None)
-        if not host or not body.page:
+        pdf = getattr(getattr(request.app.state, "host", None), "pdf", None)
+        if not pdf or not body.page:
             raise fail(404, "not_found")
         try:
-            content = host.pdf(body.page)
+            content = pdf(body.page)
         except Exception:
             log.exception("no PDF")
             raise fail(503, "pdf_failed") from None

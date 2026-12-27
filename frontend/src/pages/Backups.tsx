@@ -1,17 +1,26 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import { useI18n } from '../i18n'
+import { saveAs } from '../report'
 import { Button, Card, ErrorNotice, Field, Input, Load, Modal, Notice } from '../ui'
 
 type Copy = { name: string; kind: 'daily' | 'before_reset' | 'before_restore'; at: string; size: number }
+
+async function download(): Promise<string> {
+  const r = await fetch('/api/desktop/backups/save', { method: 'POST', headers: { 'X-Requested-With': 'fin' } }).catch(() => { throw new ApiError(0, 'closed') })
+  if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => null))?.detail?.code ?? 'unknown')
+  const name = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? 'FinPlatform-backup.dump'
+  saveAs(await r.blob(), name)
+  return name
+}
 
 /** Save a copy anywhere, and bring one back. Only in the installed program. */
 export function Backups() {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
-  const save = useMutation({ mutationFn: () => api<{ saved: string | null }>('POST', '/desktop/backups/save') })
+  const save = useMutation({ mutationFn: download })
   return (
     <section>
       <h2 className="mb-1 text-lg font-semibold">{t('backups')}</h2>
@@ -20,7 +29,7 @@ export function Backups() {
         <Button look="main" disabled={save.isPending} onClick={() => save.mutate()}><Download className="size-4" />{t(save.isPending ? 'backup_saving' : 'backup_save')}</Button>
         <Button onClick={() => setOpen(true)}><RotateCcw className="size-4" />{t('backup_restore')}</Button>
       </div>
-      {save.data?.saved && <div className="mt-3"><Notice>{t('backup_saved')} <bdi dir="ltr" className="font-mono text-xs break-all select-all">{save.data.saved}</bdi></Notice></div>}
+      {save.data && <div className="mt-3"><Notice>{t('backup_saved')} <bdi dir="ltr" className="font-mono text-xs break-all select-all">{save.data}</bdi></Notice></div>}
       {save.error && <div className="mt-3"><ErrorNotice error={save.error} /></div>}
       {open && <RestoreDialog protect onClose={() => setOpen(false)} />}
     </section>

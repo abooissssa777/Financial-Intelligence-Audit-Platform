@@ -22,7 +22,8 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
       body: form ? body : body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
-    throw new ApiError(0, 'network')
+    // On its own computer nothing is wrong with a network: the program was closed
+    throw new ApiError(0, location.hostname === '127.0.0.1' ? 'closed' : 'network')
   }
   if (r.status === 204) return undefined as T
   const data = await r.json().catch(() => null)

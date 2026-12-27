@@ -1,4 +1,4 @@
-"""Write version.txt (Windows file details) and icon.ico for the build. Usage: version.py 1.0.0"""
+"""Write version.txt (Windows file details) and the icons for the build. Usage: version.py 1.0.0"""
 
 import sys
 from pathlib import Path
@@ -21,4 +21,5 @@ draw = ImageDraw.Draw(image)
 draw.rounded_rectangle((0, 0, 255, 255), 56, fill="#0f5c4a")
 for y in (88, 128, 176, 200):
     draw.rounded_rectangle((64, y - 7, 192, y + 7), 7, fill="white")
+image.resize((1024, 1024)).save(here / "icon.icns")
 image.save(here / "icon.ico", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])

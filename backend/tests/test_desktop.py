@@ -165,6 +165,15 @@ def test_only_this_computer_and_only_the_interface(local):
     assert local.get("/api/nothing").status_code == 404
 
 
+def test_quit_needs_someone_signed_in(local):
+    asked = []
+    local.app.state.host = SimpleNamespace(quit=lambda: asked.append(1))
+    assert local.post("/api/desktop/quit").status_code == 401 and not asked
+    local.post("/api/desktop/setup", json=SETUP)
+    assert local.post("/api/desktop/quit").status_code == 204 and asked
+    assert local.get("/api/health").json()["pdf"] is False  # this computer cannot make them, so the browser prints
+
+
 def test_hosted_server_has_none_of_it(world):
     assert not any(getattr(r, "path", "").startswith(desktop.router.prefix) for r in main.app.routes)
     world.admin("GET", "/desktop/status", 404)

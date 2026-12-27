@@ -16,7 +16,6 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-AppMutex=FinPlatformDesktop
 CloseApplications=yes
 Compression=lzma2/max
 SolidCompression=yes
@@ -41,6 +40,8 @@ ar.Open=فتح البرنامج الآن
 en.Open=Open the program now
 ar.Webview=جارٍ تجهيز مكون العرض من مايكروسوفت…
 en.Webview=Preparing Microsoft's display component…
+ar.CloseFirst=البرنامج مفتوح. أغلقه ثم اضغط موافق.
+en.CloseFirst=The program is open. Close it, then press OK.
 
 [Tasks]
 Name: "desktop"; Description: "{cm:Desktop}"
@@ -62,6 +63,40 @@ Name: "{autodesktop}\{cm:Program}"; Filename: "{app}\FinPlatform.exe"; Tasks: de
 Filename: "{app}\FinPlatform.exe"; Description: "{cm:Open}"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [Code]
+function OpenEvent(Access: LongWord; Inherit: LongBool; Name: String): THandle; external 'OpenEventW@kernel32.dll stdcall';
+function SetEvent(Event: THandle): LongBool; external 'SetEvent@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): LongBool; external 'CloseHandle@kernel32.dll stdcall';
+
+{ The program has no window to close, so it is asked to end itself. Versions before 1.8 had one, and the person closes it }
+function Closed: Boolean;
+var Event: THandle; I: Integer;
+begin
+  Result := not CheckForMutexes('FinPlatformDesktop');
+  while not Result do begin
+    Event := OpenEvent(2, False, 'FinPlatformDesktopQuit');
+    if Event <> 0 then begin
+      SetEvent(Event);
+      CloseHandle(Event);
+      for I := 1 to 240 do begin
+        if not CheckForMutexes('FinPlatformDesktop') then Break;
+        Sleep(250);
+      end;
+    end;
+    Result := not CheckForMutexes('FinPlatformDesktop');
+    if not Result and (SuppressibleMsgBox(CustomMessage('CloseFirst'), mbError, MB_OKCANCEL, IDCANCEL) = IDCANCEL) then Break;
+  end;
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := Closed;
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := Closed;
+end;
+
 const Webview = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 
 function HasWebview: Boolean;

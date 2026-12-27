@@ -4,17 +4,27 @@ Bilingual (Arabic and English) platform that turns accounting data into validate
 **Built**: database, sign-in and roles, Excel/CSV import, chart of accounts and trial balance validation, account mapping,
 financial statements, financial analysis and a dashboard. The Odoo link, budgets, audit tests and the AI analyst come in later phases.
 
-## On one Windows computer
+## On one computer, Windows or Mac
 
-`FinPlatform-Setup-x.y.z.exe` installs it like any other program: no Docker, no commands. Each person who installs it
-has their own books on their own computer; nothing is shared or sent anywhere.
+A setup file installs it like any other program: no Docker, no commands. Its icon opens the program in the computer's own
+browser at http://127.0.0.1:47613/. Each person who installs it has their own books on their own computer; nothing is
+shared or sent anywhere, and no other device can reach it. *Save a backup* and *Restore* move books between computers,
+also between Windows and Mac.
 
-- Windows 10 (1809 or later) or 11, 64-bit. Installing needs administrator approval.
-- The file is not code-signed, so Windows shows "Windows protected your PC": More info, then Run anyway.
-- Books: `C:\ProgramData\FinPlatform\<account id>`, readable by that Windows account and administrators. Updating or
-  uninstalling leaves them in place.
+| | Windows | Mac |
+| --- | --- | --- |
+| Setup file | `FinPlatform-Setup-x.y.z.exe` | `FinPlatform-x.y.z-Mac-Apple-M.dmg` or `-Intel.dmg`; drag into Applications |
+| Needs | 10 (1809 or later) or 11, 64-bit; administrator approval to install | macOS 13 or later |
+| Not signed, so the first time | "Windows protected your PC": More info, then Run anyway | open it once, then System Settings, Privacy & Security, Open Anyway |
+| Books | `C:\ProgramData\FinPlatform\<account id>` | `~/Library/Application Support/FinPlatform` |
+| PDF files | made by the program | made by Chrome, Edge, Brave or Chromium if installed, otherwise the print window |
+
+- Closing the page leaves the program running, ready for the next visit. *Close the program* in the side menu, Quit in the
+  Mac's Dock, or shutting down ends it. While it is closed its address does not answer: open it from its icon.
+- The books are readable by that computer account and administrators. Updating or uninstalling leaves them in place. The
+  Windows installer closes a running copy by itself.
 - A copy is taken on the first opening of each day, in `backups` in the same folder; the newest 14 stay. They protect
-  against mistakes, not against losing the disk. *Administration* saves another copy anywhere, such as a USB drive.
+  against mistakes, not against losing the disk. *Administration* downloads another copy, to keep on a USB drive for example.
 - *Administration*, or the first screen on a new computer, brings back a saved file or one of the kept copies. The current
   books are first saved as `before-restore-<time>.dump`. The file is read in a separate database by a role with no other
   rights, only its rows are taken, and the books are replaced last in one step (`backend/app/backup.py`). Copies of earlier
@@ -22,8 +32,8 @@ has their own books on their own computer; nothing is shared or sent anywhere.
 - *Administration* can clear one company or return the program to its first run. It asks for the password and first saves
   `before-reset-<time>.dump` in `backups`, which the daily clean-up leaves alone. Without that copy nothing is cleared.
   A hosted server has no such button.
-- The build is `.github/workflows/windows.yml`. It installs the result on Windows and works through it with
-  `desktop/try_installed.py`, then keeps it as the run's `installer` artifact. Before a new version, raise `VERSION` there.
+- The build is `.github/workflows/programs.yml`. It installs the results on Windows and on both kinds of Mac, works through
+  them in Edge and in Safari's engine with `desktop/try_installed.py`, and keeps them as the run's artifacts. Before a new version, raise `VERSION` there.
 
 ## On a server, for several people
 
@@ -126,8 +136,8 @@ Results are in [docs/analysis-test-report.md](docs/analysis-test-report.md).
 
 - **Statements**: Excel or PDF. **Dashboard**: PDF, or one HTML file that opens in any browser without a connection, with tabs,
   figures behind each chart and the formula behind each ratio. It asks whether to name customers and suppliers.
-- Files are drawn by the same components as the screen (`frontend/src/report.tsx`), so the figures are the same. The Windows
-  program prints them to PDF in a hidden window; on a server the browser's print window does it.
+- Files are drawn by the same components as the screen (`frontend/src/report.tsx`), so the figures are the same. The installed
+  program prints them to PDF out of sight; on a server the browser's print window does it.
 - *Company identity* holds a logo and two colours per company, first taken from the logo. `backend/app/engine/colours.py`
   darkens them where text needs it and picks chart colours that colour-blind readers can tell apart. Green, amber and red for
   good, warning and bad do not change.
@@ -139,7 +149,7 @@ backend/app/engine/      pure calculation and validation, exact decimals, no dat
 backend/app/importing/   file reading, column suggestions, import workflow
 backend/app/routers/     HTTP API (docs at /api/docs)
 backend/alembic/         schema and the triggers that make history append-only
-desktop/                 Windows program: launcher, installer and the test that uses the installed copy
+desktop/                 installed program: launcher, what differs on Windows and Mac, installer and the test that uses the installed copy
 frontend/src/            React, TypeScript, Tailwind; all wording in messages.ts
 docs/                    test report
 ```

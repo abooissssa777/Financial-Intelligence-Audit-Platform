@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     max_rows: int = 50_000
     max_failed_logins: int = 5
     lockout_minutes: int = 15
-    desktop: bool = False  # the installed Windows program: one computer, loopback only
+    desktop: bool = False  # the installed program: one computer, loopback only
     static_dir: str | None = None  # serve the built interface from here when no web server is in front
 
 

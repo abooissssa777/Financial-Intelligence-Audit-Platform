@@ -34,7 +34,8 @@ async def invalid(_: Request, e: RequestValidationError):
 def health():
     with get_engine().connect() as c:
         c.execute(text("SELECT 1"))
-    return {"status": "ok", "environment": get_settings().environment, "desktop": get_settings().desktop, "pdf": hasattr(app.state, "host")}
+    pdf = bool(getattr(getattr(app.state, "host", None), "pdf", None))
+    return {"status": "ok", "environment": get_settings().environment, "desktop": get_settings().desktop, "pdf": pdf}
 
 
 for r in (auth.router, admin.router, ledger.router, imports.router, statements.router, analysis.router, brand.router):

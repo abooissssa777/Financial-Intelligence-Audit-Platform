@@ -6,7 +6,7 @@ const ar = {
   save: 'حفظ', cancel: 'إلغاء', close: 'إغلاق', add: 'إضافة', yes: 'نعم', no: 'لا', all: 'الكل', none: 'بدون',
   reason: 'السبب', reason_hint: 'يُحفظ في سجل التدقيق', actions: 'إجراءات', search: 'بحث', status: 'الحالة', total: 'الإجمالي',
   previous: 'السابق', next: 'التالي', of_total: '{from}–{to} من {total}', required: 'مطلوب',
-  switch_language: 'English', numerals: 'أرقام 123 / ١٢٣', sign_out: 'تسجيل الخروج', change_password: 'تغيير كلمة المرور', menu: 'القائمة',
+  switch_language: 'English', numerals: 'أرقام 123 / ١٢٣', sign_out: 'تسجيل الخروج', quit: 'إغلاق البرنامج', quit_done: 'أُغلق البرنامج', quit_done_hint: 'بياناتك محفوظة على هذا الجهاز. لفتحه مرة أخرى اضغط على أيقونة البرنامج، ويمكنك إغلاق هذه الصفحة.', change_password: 'تغيير كلمة المرور', menu: 'القائمة',
 
   sign_in: 'تسجيل الدخول', email: 'البريد الإلكتروني', password: 'كلمة المرور',
   current_password: 'كلمة المرور الحالية', new_password: 'كلمة المرور الجديدة', password_rule: '12 حرفًا على الأقل',
@@ -97,7 +97,7 @@ const ar = {
   recovery_new: 'إنشاء رمز جديد', recovery_replace: 'إن ضاع الرمز أو رآه غيرك فأنشئ رمزًا جديدًا. يتوقف الرمز السابق فورًا.',
   e_already_set_up: 'البرنامج مجهز من قبل. أغلقه وافتحه ثم سجّل الدخول.', e_recovery_failed: 'البريد أو رمز الاسترداد غير صحيح. بعد عدة محاولات خاطئة يتوقف الحساب {minutes} دقيقة.',
 
-  e_unknown: 'تعذر إتمام العملية. حاول مرة أخرى.', e_network: 'تعذر الاتصال بالخادم. تحقق من الشبكة ثم أعد المحاولة.', e_not_signed_in: 'انتهت الجلسة. سجّل الدخول من جديد.',
+  e_unknown: 'تعذر إتمام العملية. حاول مرة أخرى.', e_closed: 'البرنامج مغلق. افتحه من أيقونته ثم حاول مرة أخرى.', e_network: 'تعذر الاتصال بالخادم. تحقق من الشبكة ثم أعد المحاولة.', e_not_signed_in: 'انتهت الجلسة. سجّل الدخول من جديد.',
   e_login_failed: 'البريد أو كلمة المرور غير صحيحة. بعد عدة محاولات خاطئة يتوقف الحساب {minutes} دقيقة.', e_forbidden: 'دورك لا يسمح بهذه العملية.', e_not_found: 'العنصر غير موجود.', e_bad_request: 'طلب غير صالح.',
   e_invalid_input: 'تحقق من الحقول: {fields}', e_must_change_password: 'غيّر كلمة المرور أولًا.', e_current_password_wrong: 'كلمة المرور الحالية غير صحيحة.', e_password_unchanged: 'اختر كلمة مرور مختلفة عن الحالية.', e_password_too_short: 'كلمة المرور تحتاج إلى {min} حرفًا على الأقل.',
   e_code_taken: 'هذا الرمز مستخدم.', e_email_taken: 'هذا البريد مسجل.', e_cannot_change_self: 'لا يمكنك تعديل حسابك من هنا.', e_name_required: 'أدخل الرقم واسمًا واحدًا على الأقل.',
@@ -353,7 +353,7 @@ const ar = {
   backups_hint: 'يحفظ البرنامج نسخة كل يوم على هذا الجهاز. احفظ نسخة أخرى على فلاش أو جهاز آخر حتى لا تضيع بياناتك إن تعطل الجهاز. الملف فيه كل بيانات شركاتك، فاحفظه في مكان آمن.',
   backup_save: 'حفظ نسخة احتياطية',
   backup_saving: 'جارٍ الحفظ…',
-  backup_saved: 'حُفظت النسخة هنا:',
+  backup_saved: 'نزلت النسخة إلى مجلد التنزيلات في جهازك، ما لم تختر مكانًا آخر، باسم:',
   backup_restore: 'استرجاع نسخة',
   backup_daily: 'النسخة اليومية',
   backup_before_reset: 'قبل المسح',
@@ -402,7 +402,7 @@ const en: Record<Key, string> = {
   save: 'Save', cancel: 'Cancel', close: 'Close', add: 'Add', yes: 'Yes', no: 'No', all: 'All', none: 'None',
   reason: 'Reason', reason_hint: 'Kept in the audit log', actions: 'Actions', search: 'Search', status: 'Status', total: 'Total',
   previous: 'Previous', next: 'Next', of_total: '{from}–{to} of {total}', required: 'Required',
-  switch_language: 'العربية', numerals: 'Digits 123 / ١٢٣', sign_out: 'Sign out', change_password: 'Change password', menu: 'Menu',
+  switch_language: 'العربية', numerals: 'Digits 123 / ١٢٣', sign_out: 'Sign out', quit: 'Close the program', quit_done: 'The program is closed', quit_done_hint: 'Your data is saved on this computer. To open it again, use the program’s icon. You can close this page.', change_password: 'Change password', menu: 'Menu',
 
   sign_in: 'Sign in', email: 'Email', password: 'Password', current_password: 'Current password', new_password: 'New password', password_rule: 'At least 12 characters',
   first_password: 'Choose your own password before you continue.',
@@ -469,7 +469,7 @@ const en: Record<Key, string> = {
   recovery_new: 'Create a new code', recovery_replace: 'If the code is lost or someone saw it, create a new one. The old code stops working at once.',
   e_already_set_up: 'The program is already set up. Close it, open it again and sign in.', e_recovery_failed: 'The email or recovery code is wrong. After several wrong attempts the account pauses for {minutes} minutes.',
 
-  e_unknown: 'That did not work. Try again.', e_network: 'Cannot reach the server. Check the connection and try again.', e_not_signed_in: 'Your session has ended. Sign in again.', e_login_failed: 'The email or password is wrong. After several wrong attempts the account pauses for {minutes} minutes.', e_forbidden: 'Your role does not allow this.', e_not_found: 'That item does not exist.', e_bad_request: 'Invalid request.',
+  e_unknown: 'That did not work. Try again.', e_closed: 'The program is closed. Open it from its icon and try again.', e_network: 'Cannot reach the server. Check the connection and try again.', e_not_signed_in: 'Your session has ended. Sign in again.', e_login_failed: 'The email or password is wrong. After several wrong attempts the account pauses for {minutes} minutes.', e_forbidden: 'Your role does not allow this.', e_not_found: 'That item does not exist.', e_bad_request: 'Invalid request.',
   e_invalid_input: 'Check these fields: {fields}', e_must_change_password: 'Change your password first.', e_current_password_wrong: 'The current password is wrong.', e_password_unchanged: 'Choose a password different from the current one.', e_password_too_short: 'The password needs at least {min} characters.', e_code_taken: 'That code is in use.', e_email_taken: 'That email is already registered.', e_cannot_change_self: 'You cannot change your own account here.', e_name_required: 'Enter a code and at least one name.',
   e_parent_not_found: 'The parent account is not in the chart.', e_parent_cycle: 'An account cannot belong to itself.', e_year_start_first_of_month: 'A fiscal year must start on the first of a month.', e_year_overlaps: 'This year overlaps an existing one.',
   e_file_too_large: 'The file is larger than allowed.', e_file_unreadable: 'The file cannot be read. Check that it has no password and is not damaged.', e_too_many_rows: 'The file has more than {max} rows.', e_file_type_unsupported: 'Unsupported file type. Use xlsx, xls or csv.', e_file_empty: 'The file is empty.',
@@ -721,7 +721,7 @@ const en: Record<Key, string> = {
   backups_hint: 'The program keeps a daily copy on this computer. Save another on a USB drive or a different computer, so your data survives if this one fails. The file holds all your companies’ data, so keep it somewhere safe.',
   backup_save: 'Save a backup',
   backup_saving: 'Saving…',
-  backup_saved: 'The backup is saved here:',
+  backup_saved: 'The backup went to your Downloads folder, unless you chose another place, as:',
   backup_restore: 'Restore a backup',
   backup_daily: 'Daily copy',
   backup_before_reset: 'Before clearing',

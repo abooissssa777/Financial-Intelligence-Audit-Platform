@@ -1,7 +1,7 @@
 """First run, password recovery, backups and starting over on a personal computer, where no administrator exists to do them.
 
-launcher.py puts what only the Windows program can do in `app.state.host`: `backup(reason)`, `save_copy()`, `pg_restore()`,
-`pdf(page)`, the `pages` it is printing, the folder `backups` and the path `migrations`.
+launcher.py puts what only the installed program can do in `app.state.host`: `backup(reason)`, `fresh_copy()`, `pg_restore()`,
+`quit()`, `pdf(page)` or None, the `pages` it is printing, the folder `backups` and the path `migrations`.
 
 Mounted only when FIN_DESKTOP is set; a hosted server never exposes these routes."""
 
@@ -12,10 +12,12 @@ import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
 from .. import audit
 from ..backup import Restore, Unusable, listed
@@ -211,16 +213,22 @@ def backups(request: Request, _: User | None = Depends(owner)):
 
 @router.post("/backups/save")
 def save_backup(request: Request, user: User = Depends(system_admin), db: Session = Depends(get_db)):
-    """A copy of everything where the user chooses. `saved` is None when they closed the window without choosing."""
+    """A copy of everything, as a download."""
     try:
-        saved = request.app.state.host.save_copy()
+        made = request.app.state.host.fresh_copy()
     except Exception:
         log.exception("the copy was not saved")
         raise fail(503, "backup_not_saved") from None
-    if saved:
-        audit.record(db, request, "database.backup", "database", None, user_id=user.id, after={"file": saved})
-        db.commit()
-    return {"saved": saved}
+    name = f"FinPlatform-backup-{datetime.now():%Y-%m-%d-%H%M}.dump"
+    audit.record(db, request, "database.backup", "database", None, user_id=user.id, after={"file": name})
+    db.commit()
+    return FileResponse(made, filename=name, media_type="application/octet-stream", background=BackgroundTask(made.unlink, missing_ok=True))
+
+
+@router.post("/quit", status_code=204)
+def leave(request: Request, tasks: BackgroundTasks, _: User = Depends(session_user)):
+    """End the program. The page that asked says so, since nothing answers it afterwards."""
+    tasks.add_task(request.app.state.host.quit)
 
 
 _restoring = threading.Lock()

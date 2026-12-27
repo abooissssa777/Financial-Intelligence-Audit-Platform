@@ -38,14 +38,16 @@ class Host:
     migrations = str(BACKEND / "alembic")
 
     def __init__(self, folder: Path):
-        self.backups, self.reasons, self.chosen, self.pages = folder, [], None, {}
+        self.backups, self.reasons, self.pages, self.full = folder, [], {}, False
 
     def backup(self, reason: str) -> str:
         self.reasons.append(reason)
         return str(dump(self.backups / f"before-{reason}-{len(self.reasons)}.dump"))
 
-    def save_copy(self) -> str | None:
-        return self.chosen and str(dump(self.chosen))
+    def fresh_copy(self) -> Path:
+        if self.full:
+            raise OSError("disk full")
+        return dump(self.backups / "saving-1.tmp")
 
     def pg_restore(self, *args, password: str) -> int:
         return tool("pg_restore", *args, password=password)
@@ -71,16 +73,21 @@ def leftovers() -> list[str]:
 
 def test_save_change_and_bring_back(pc, tmp_path):
     company = fill(pc)
-    assert pc.post("/api/desktop/backups/save").json() == {"saved": None}  # closed the window without choosing
-    pc.host.chosen = tmp_path / "نسختي.dump"
-    assert pc.post("/api/desktop/backups/save").json() == {"saved": str(pc.host.chosen)}
+    pc.host.full = True
+    assert pc.post("/api/desktop/backups/save").status_code == 503
+    pc.host.full = False
+    r = pc.post("/api/desktop/backups/save")
+    assert r.status_code == 200 and "FinPlatform-backup-" in r.headers["content-disposition"]
+    assert not list(pc.host.backups.iterdir())  # the program keeps no second copy of a download
+    mine = tmp_path / "نسختي.dump"
+    mine.write_bytes(r.content)
     saved = rows()
     report = pc.get(f"/api/companies/{company}/statements/periods").json()
 
     pc.post("/api/admin/companies", json={"code": "2", "name_ar": "ب", "name_en": "B"})
     pc.put(f"/api/companies/{company}/brand/colours", json={"primary": "#aa0000"})
     changed = rows()
-    with open(pc.host.chosen, "rb") as f:
+    with open(mine, "rb") as f:
         assert pc.post("/api/desktop/restore", data={"password": "wrong"}, files={"file": f}).status_code == 422
         assert rows()["companies"] == 2 and pc.host.reasons == []
         f.seek(0)
@@ -113,15 +120,14 @@ def test_save_change_and_bring_back(pc, tmp_path):
 
 def test_new_computer(pc, tmp_path):
     company = fill(pc)
-    pc.host.chosen = tmp_path / "copy.dump"
-    pc.post("/api/desktop/backups/save")
+    copy = pc.post("/api/desktop/backups/save").content
     pc.post("/api/desktop/reset", json={"password": PASSWORD})
     pc.host.reasons.clear()
     assert [x["kind"] for x in pc.get("/api/desktop/backups").json()] == ["before_reset"]
-    r = pc.post("/api/desktop/restore", files={"file": pc.host.chosen.read_bytes()})
+    r = pc.post("/api/desktop/restore", files={"file": copy})
     assert r.status_code == 200 and r.json()["backup"] is None and pc.host.reasons == []
     assert pc.get("/api/desktop/backups").status_code == 401  # there are books to protect again
-    assert pc.post("/api/desktop/restore", files={"file": pc.host.chosen.read_bytes()}).status_code == 401
+    assert pc.post("/api/desktop/restore", files={"file": copy}).status_code == 401
     assert pc.post("/api/auth/login", json=LOGIN).json()["companies"][0]["id"] == company
 
 

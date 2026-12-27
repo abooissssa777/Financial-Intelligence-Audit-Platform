@@ -1,15 +1,11 @@
-"""The installed Windows program: a private PostgreSQL, the API and the interface, in one window.
+"""The installed program: a private PostgreSQL, the API and the interface, opened in the computer's own browser.
 
-Everything listens on 127.0.0.1 only. Books live in C:\\ProgramData\\FinPlatform\\<account id>, readable only by the
-Windows account that created them. That path is always plain ASCII, which PostgreSQL needs and a user profile under an
-Arabic name does not give."""
+Everything listens on 127.0.0.1 only. windows.py and mac.py hold what differs between the two systems. Books live in
+C:\\ProgramData\\FinPlatform\\<account id> on Windows, a path that is always plain ASCII, which PostgreSQL needs there and a
+user profile under an Arabic name does not give; on a Mac in ~/Library/Application Support/FinPlatform."""
 
-import base64
-import ctypes
-import json
 import logging
 import os
-import re
 import secrets
 import shutil
 import socket
@@ -18,23 +14,30 @@ import sys
 import threading
 import time
 from datetime import datetime
+from functools import partial
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+if sys.platform == "win32":
+    import windows as system
+else:
+    import mac as system
+
 TITLE = "منصة الذكاء المالي والتدقيق"
-MUTEX = "FinPlatformDesktop"  # installer.iss waits on the same name
-WEB_PORT = 47613  # fixed so the language and company choices stored by the window survive a restart
+WEB_PORT = 47613  # fixed so the address can be bookmarked and the browser keeps the sign-in and the language
+ADDRESS = "address.txt"  # where the running program answers
 KEEP_BACKUPS = 14
 BUNDLE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-PG = Path(sys.executable).parent / "pgsql" / "bin"
+EXE = ".exe" if sys.platform == "win32" else ""
 log = logging.getLogger("desktop")
 
-SPLASH = """<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><style>
+SPLASH = """<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>FinPlatform</title><style>
 body{font:16px/1.7 "Segoe UI",Tahoma,sans-serif;background:#f6f5f1;color:#1d2a26;display:grid;place-items:center;
 height:100vh;margin:0;text-align:center}main{max-width:34rem;padding:2rem}h1{font-size:1.4rem;color:#0f5c4a}
 p{margin:.3rem 0}[dir=ltr]{color:#5c6a65}code{font-size:.8rem;word-break:break-all}</style><main>%s</main></html>"""
-STARTING = SPLASH % (
-    f"<h1>{TITLE}</h1><p>جارٍ فتح البرنامج… أول مرة قد تستغرق دقيقة.</p>"
+STARTING = SPLASH.replace("<style>", '<meta http-equiv="refresh" content="1"><style>') % (
+    f"<h1>{TITLE}</h1>"
+    "<p>جارٍ فتح البرنامج… أول مرة قد تستغرق دقيقة.</p>"
     '<p dir="ltr">Opening… the first time can take a minute.</p>'
 )
 FAILED = SPLASH % (
@@ -53,35 +56,15 @@ def run(*args: object, timeout: int = 180, **kw) -> subprocess.CompletedProcess:
     with open(out, "ab") as f:
         return subprocess.run(
             [str(a) for a in args], stdin=subprocess.DEVNULL, stdout=f, stderr=f, timeout=timeout,
-            creationflags=subprocess.CREATE_NO_WINDOW, **kw,
+            **system.HIDDEN, **kw,
         )  # fmt: skip
-
-
-def account_sid() -> str:
-    out = subprocess.run(
-        [Path(os.environ["SystemRoot"]) / "System32" / "whoami.exe", "/user", "/fo", "csv", "/nh"],
-        capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
-    ).stdout  # fmt: skip
-    return re.search(rb"S-1-[\d-]+", out)[0].decode()  # bytes: the account name may be in any code page
-
-
-def private_folder() -> Path:
-    sid = account_sid()
-    folder = Path(os.environ["ProgramData"]) / "FinPlatform" / sid
-    folder.mkdir(parents=True, exist_ok=True)
-    # Only this account, SYSTEM and Administrators. The account is named itself because PostgreSQL drops
-    # administrator rights before it opens its files.
-    subprocess.run(
-        [Path(os.environ["SystemRoot"]) / "System32" / "icacls.exe", folder, "/inheritance:r", "/grant:r",
-         f"*{sid}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
-        capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
-    )  # fmt: skip
-    return folder
 
 
 def free_port(preferred: int = 0) -> int:
     for port in (preferred, 0):
         with socket.socket() as s:
+            if sys.platform != "win32":  # there the port of a program closed a moment ago counts as taken without this
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind(("127.0.0.1", port))
                 return s.getsockname()[1]
@@ -102,8 +85,8 @@ class Database:
         return f"postgresql+psycopg://fin:{self.secret.read_text()}@127.0.0.1:{self.port}/fin"
 
     def tool(self, name: str, *args: object, password: str | None = None, **kw) -> int:
-        env = os.environ | {"PGPASSWORD": password or self.secret.read_text(), "PGCLIENTENCODING": "UTF8"}
-        return run(PG / f"{name}.exe", *args, out=self.log, env=env, **kw).returncode
+        env = os.environ | {"PGPASSWORD": password or self.secret.read_text(), "PGCLIENTENCODING": "UTF8", "LC_ALL": "C"}
+        return run(system.PG / f"{name}{EXE}", *args, out=self.log, env=env, **kw).returncode
 
     def need(self, name: str, *args: object, **kw) -> None:
         if code := self.tool(name, *args, **kw):
@@ -128,7 +111,7 @@ class Database:
         self.port = free_port()
         self.need(
             "pg_ctl", "start", "-w", "-t", 120, "-D", self.data, "-l", self.folder / "logs" / "postgres.log",
-            "-o", f"-p {self.port} -c listen_addresses=127.0.0.1",
+            "-o", f"-p {self.port} -c listen_addresses=127.0.0.1 -c unix_socket_directories=",
         )  # fmt: skip
         import psycopg
 
@@ -161,158 +144,111 @@ class Database:
         return str(target)
 
     def copy(self, target: Path) -> None:
-        partial = target.with_suffix(".partial")
+        unfinished = target.with_suffix(".partial")
         self.need(
-            "pg_dump", "-h", "127.0.0.1", "-p", self.port, "-U", "fin", "-Fc", "-f", partial, "fin", timeout=900
+            "pg_dump", "-h", "127.0.0.1", "-p", self.port, "-U", "fin", "-Fc", "-f", unfinished, "fin", timeout=900
         )
-        partial.replace(target)
+        unfinished.replace(target)
 
 
 class Host:
-    """What the interface asks of Windows, handed to the API as `app.state.host` (see app/routers/desktop.py)."""
+    """What the interface asks of the computer, handed to the API as `app.state.host` (see app/routers/desktop.py)."""
 
-    def __init__(self, db: Database, window):
-        self.db, self.window = db, window
+    def __init__(self, program: "Program"):
+        db = self.db = program.db
         self.backups, self.backup, self.migrations = db.backups, db.backup_before, str(BUNDLE / "alembic")
-        self.pages: dict[str, str] = {}  # finished reports waiting for the hidden window to open them, each once
-        self.address = ""
-        self.printing = threading.Lock()
+        self.pages: dict[str, str] = {}  # finished reports waiting to be printed, each opened once
+        self.address, self.quit = program.address, program.quitting.set
+        # Without a way to make PDF files here, the interface opens the browser's print window
+        self.pdf = None if sys.platform == "darwin" and not system.browser() else partial(system.Pdf().pdf, self)
 
     def pg_restore(self, *args: object, password: str) -> int:
         return self.db.tool("pg_restore", *args, password=password, timeout=900)
 
-    @staticmethod
-    def on_screen(window, action):
-        """Run `action(form)` on the thread that owns the windows, which Windows Forms requires, and return its result."""
-        from System import Func, Type
-
-        out = {}
-
-        def go():
-            try:
-                out["result"] = action(window.native)
-            except Exception as e:
-                out["error"] = e
-
-        window.native.Invoke(Func[Type](go))
-        if "error" in out:
-            raise out["error"]
-        return out["result"]
-
-    def save_copy(self) -> str | None:
-        """Ask where, then put a fresh copy there. None when the person closed the window without choosing."""
-
-        def ask(form):
-            import System.Windows.Forms as WinForms
-
-            d = WinForms.SaveFileDialog()
-            d.Title = "حفظ نسخة احتياطية - Save a backup"
-            d.Filter = "نسخة احتياطية - Backup (*.dump)|*.dump"
-            d.DefaultExt, d.AddExtension, d.RestoreDirectory = "dump", True, True
-            d.FileName = f"FinPlatform-backup-{datetime.now():%Y-%m-%d-%H%M}.dump"
-            return d.FileName if d.ShowDialog(form) == WinForms.DialogResult.OK else None
-
-        if not (chosen := self.on_screen(self.window, ask)):
-            return None
-        # PostgreSQL's tools cannot write to a path with Arabic in it, so the copy is made here and then moved there
+    def fresh_copy(self) -> Path:
+        """A copy for the browser to download. Whoever asked for it deletes it."""
         self.backups.mkdir(exist_ok=True)
-        made = self.backups / "saving.tmp"
-        try:
-            self.db.copy(made)
-            shutil.copyfile(made, chosen)
-        finally:
-            made.unlink(missing_ok=True)
-        return chosen
+        made = self.backups / f"saving-{secrets.token_hex(8)}.tmp"
+        self.db.copy(made)
+        return made
 
-    def pdf(self, page: str) -> bytes:
-        """Print a finished page to PDF in a hidden window: the same engine that shows it, so Arabic and charts match."""
-        import webview
 
-        with self.printing:
-            token = secrets.token_urlsafe(24)
-            self.pages[token] = page
-            window = webview.create_window("PDF", url=f"{self.address}api/desktop/print/{token}", hidden=True)
-            try:
-                end = time.monotonic() + 60
-                while not self.shown(window):
-                    if time.monotonic() > end:
-                        raise TimeoutError("the page did not open")
-                    time.sleep(0.1)
-                log.info("report page ready")
-                made = self.devtools(window, "Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
-                log.info("report printed")
-                return base64.b64decode(made["data"])
-            finally:
-                self.pages.pop(token, None)
-                window.destroy()
+class Gate:
+    """Answers the browser from the first moment: a waiting page that asks again, then the program itself."""
 
-    def shown(self, window) -> bool:
-        """Whether the report and its fonts have loaded. A question asked while the window moves from its blank page to the
-        report is refused or never answered, so it does not wait for anything in the page and is simply asked again."""
-        question = (
-            "document.body && document.body.offsetHeight,"  # laying the page out is what starts its fonts loading
-            "[document.readyState, document.fonts.status, location.pathname].join(' ')"
-        )
-        try:
-            answer = self.devtools(window, "Runtime.evaluate", {"expression": question}, 5)
-        except Exception as e:
-            log.info("report page not ready: %s", type(e).__name__)
-            return False
-        return bool(answer) and answer["result"].get("value", "").startswith("complete loaded /api/desktop/print/")
+    def __init__(self):
+        self.app, self.page = None, STARTING
 
-    def devtools(self, window, method: str, params: dict, timeout: float = 120) -> dict | None:
-        """One DevTools command to a window. None while it is still starting."""
-
-        def start(form):
-            core = form.browser.webview.CoreWebView2
-            return core and core.CallDevToolsProtocolMethodAsync(method, json.dumps(params))
-
-        if not (window.native and (task := self.on_screen(window, start))):
-            return None
-        end = time.monotonic() + timeout
-        while not task.IsCompleted:
-            if time.monotonic() > end:
-                raise TimeoutError(method)
-            time.sleep(0.05)
-        return json.loads(task.Result)
+    async def __call__(self, scope, receive, send):
+        if self.app:
+            return await self.app(scope, receive, send)
+        if scope["type"] == "http":
+            headers = [(b"content-type", b"text/html; charset=utf-8"), (b"cache-control", b"no-store")]
+            await send({"type": "http.response.start", "status": 503, "headers": headers})
+            await send({"type": "http.response.body", "body": self.page.encode()})
 
 
 class Program:
     def __init__(self, folder: Path):
-        self.folder, self.db, self.server = folder, Database(folder), None
-        self.closing = threading.Event()
+        self.folder, self.db, self.server, self.gate = folder, Database(folder), None, Gate()
+        self.address = ""
+        self.quitting = threading.Event()  # set by anything that wants the program to end
         self.lock = threading.Lock()
-        self.running = False
+        self.running = self.closed = False
 
-    def open(self, window) -> None:
+    def show(self) -> None:
+        if self.address:
+            system.open_browser(self.address)
+
+    def open(self) -> None:
         try:
             with self.lock:
-                if self.closing.is_set():
+                if self.closed:
                     return
+                self.listen()
+                self.show()
                 self.running = True
                 self.db.start()
-                url = self.serve(window)
-            if not self.closing.is_set():
-                window.load_url(url)
+                self.gate.app = self.build()
+            log.info("ready")
         except Exception:
             log.exception("start failed")
-            if not self.closing.is_set():
-                window.load_html(FAILED.replace("{log}", str(self.folder / "logs")))
+            self.gate.page = FAILED.replace("{log}", str(self.folder / "logs"))
+            time.sleep(30)  # long enough for the browser to show it; opening the program again then starts afresh
+            self.quitting.set()
 
-    def serve(self, window) -> str:
+    def listen(self) -> None:
+        import uvicorn
+
+        port = free_port(WEB_PORT)
+        self.server = uvicorn.Server(
+            uvicorn.Config(self.gate, host="127.0.0.1", port=port, log_config=None, access_log=False, server_header=False,
+                           lifespan="off", proxy_headers=False, timeout_graceful_shutdown=5)
+        )  # fmt: skip
+        threading.Thread(target=self.server.run, daemon=True).start()
+        for _ in range(300):
+            if self.server.started:
+                self.address = f"http://127.0.0.1:{port}/"
+                (self.folder / ADDRESS).write_text(self.address)
+                return
+            time.sleep(0.1)
+        raise RuntimeError("the server did not start")
+
+    def build(self):
         os.environ |= {
             "FIN_DATABASE_URL": self.db.url(),
             "FIN_DESKTOP": "true",
             "FIN_COOKIE_SECURE": "false",  # plain http, but it never leaves this computer
             "FIN_STATIC_DIR": str(BUNDLE / "web"),
         }
-        import uvicorn
         from alembic import command
         from alembic.config import Config
         from sqlalchemy import inspect
 
         from app.db import get_engine
 
+        for left in self.db.backups.glob("saving-*"):  # downloads a crash cut short
+            left.unlink()
         if inspect(get_engine()).has_table("users"):
             self.db.backup()
         cfg = Config()
@@ -321,62 +257,45 @@ class Program:
 
         from app.main import app
 
-        port = free_port(WEB_PORT)
-        host = app.state.host = Host(self.db, window)
-        host.address = f"http://127.0.0.1:{port}/"
-        self.server = uvicorn.Server(
-            uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, access_log=False, server_header=False)
-        )
-        threading.Thread(target=self.server.run, daemon=True).start()
-        for _ in range(300):
-            if self.server.started:
-                return host.address
-            time.sleep(0.1)
-        raise RuntimeError("the server did not start")
+        app.state.host = Host(self)
+        return app
 
     def close(self) -> None:
-        self.closing.set()
-        with self.lock:  # a window closed during start-up waits for it, then stops what it started
+        with self.lock:  # asked to end during start-up, it waits for that and then stops what was started
+            if self.closed:
+                return
+            self.closed = True
+            (self.folder / ADDRESS).unlink(missing_ok=True)
             if self.server:
                 self.server.should_exit = True
             if self.running:
                 self.db.stop()
+        log.info("closed")
 
 
-def show_running_window() -> None:
-    user32 = ctypes.windll.user32
-    if handle := user32.FindWindowW(None, TITLE):
-        user32.ShowWindow(handle, 9)  # restore
-        user32.SetForegroundWindow(handle)
+def show_running(folder: Path) -> None:
+    """The program is already open, so its icon only brings its page up. It may still be starting."""
+    for _ in range(100):
+        if (note := folder / ADDRESS).exists() and (address := note.read_text()):
+            return system.open_browser(address)
+        time.sleep(0.1)
 
 
 def main() -> None:
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateMutexW(None, False, MUTEX)
-    if ctypes.get_last_error() == 183:  # already open
-        show_running_window()
-        return
-    folder = private_folder()
+    folder = system.private_folder()
+    if not system.claim(folder):
+        return show_running(folder)
+    (folder / ADDRESS).unlink(missing_ok=True)  # left by a crash
     (folder / "logs").mkdir(exist_ok=True)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
         handlers=[RotatingFileHandler(folder / "logs" / "program.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")],
     )  # fmt: skip
-    import webview
-
-    webview.settings["ALLOW_DOWNLOADS"] = True
-    webview.settings["ALLOW_FILE_URLS"] = False
-    if port := os.environ.get("FIN_TEST_WINDOW_PORT"):  # try_installed.py drives the window through this
-        webview.settings["REMOTE_DEBUGGING_PORT"] = int(port)
     program = Program(folder)
-    window = webview.create_window(TITLE, html=STARTING, width=1280, height=820, min_size=(420, 560), maximized=True)
     try:
-        webview.start(
-            program.open, (window,), gui="edgechromium", private_mode=False, storage_path=str(folder / "window")
-        )
+        system.loop(program)
     finally:
         program.close()
-        log.info("closed")
 
 
 if __name__ == "__main__":

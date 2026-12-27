@@ -1,0 +1,120 @@
+name: Programs
+on:
+  push:
+    paths: [backend/**, frontend/**, desktop/**, .github/workflows/programs.yml]
+permissions:
+  contents: read
+env:
+  VERSION: 1.8.0
+  POSTGRES: 16.16-1
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Interface
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Program
+        run: |
+          pip install ./backend -r desktop/requirements.txt
+          python desktop/version.py $env:VERSION
+          pyinstaller --noconfirm desktop/program.spec
+      - name: PostgreSQL
+        run: |
+          curl.exe -fsSL --retry 3 -o build/pg.zip "https://get.enterprisedb.com/postgresql/postgresql-$env:POSTGRES-windows-x64-binaries.zip"
+          (Get-FileHash build/pg.zip).Hash
+          if ((Get-FileHash build/pg.zip).Hash -ne (Get-Content desktop/postgres.sha256).Trim()) { throw "PostgreSQL download does not match desktop/postgres.sha256" }
+          Expand-Archive build/pg.zip build/pg
+          $to = "dist/FinPlatform/pgsql"
+          New-Item -ItemType Directory "$to/bin" | Out-Null
+          foreach ($t in "postgres","initdb","pg_ctl","pg_dump","pg_restore") { Copy-Item "build/pg/pgsql/bin/$t.exe" "$to/bin" }
+          Copy-Item build/pg/pgsql/bin/*.dll "$to/bin" -Exclude "wx*"
+          Copy-Item build/pg/pgsql/lib "$to/lib" -Recurse
+          Get-ChildItem "$to/lib" -Recurse -Include *.lib,*.pdb,*.a | Remove-Item
+          Copy-Item build/pg/pgsql/share "$to/share" -Recurse
+          Remove-Item "$to/share/locale","$to/share/doc","$to/share/man" -Recurse -ErrorAction SilentlyContinue
+          # Beside the program, so it runs on computers without the Visual C++ runtime
+          foreach ($d in "vcruntime140","vcruntime140_1","msvcp140") { Copy-Item "$env:SystemRoot/System32/$d.dll" "$to/bin" -Force }
+          curl.exe -fsSL --retry 3 -o build/MicrosoftEdgeWebview2Setup.exe "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+          $s = Get-AuthenticodeSignature build/MicrosoftEdgeWebview2Setup.exe
+          if ($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "unexpected WebView2 signature" }
+      - name: Installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$env:VERSION" desktop/installer.iss
+          if ($LASTEXITCODE) { throw "installer failed" }
+          Get-ChildItem output | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: output/*.exe, compression-level: 0 }
+      - name: Install it and use it
+        run: |
+          pip install playwright openpyxl pypdf
+          python desktop/try_installed.py (Get-ChildItem output/*.exe).FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: evidence-windows, path: evidence, if-no-files-found: ignore }
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, arch: arm64, name: Apple-M }
+          - { runner: macos-15-intel, arch: x86_64, name: Intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Interface
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Program
+        run: |
+          pip install ./backend -r desktop/requirements.txt
+          python desktop/version.py "$VERSION"
+          pyinstaller --noconfirm desktop/program.spec
+      - name: PostgreSQL
+        run: |
+          curl -fsSL --retry 3 -o build/pg.zip "https://get.enterprisedb.com/postgresql/postgresql-$POSTGRES-osx-binaries.zip"
+          shasum -a 256 build/pg.zip
+          [ ! -f desktop/postgres-mac.sha256 ] || echo "$(cat desktop/postgres-mac.sha256)  build/pg.zip" | shasum -a 256 -c
+          unzip -q build/pg.zip -d build/pg
+          to=dist/FinPlatform.app/Contents/Resources/pgsql
+          mkdir -p $to/bin
+          for t in postgres initdb pg_ctl pg_dump pg_restore; do ditto --arch ${{ matrix.arch }} build/pg/pgsql/bin/$t $to/bin/$t; done
+          ditto --arch ${{ matrix.arch }} build/pg/pgsql/lib $to/lib
+          ditto build/pg/pgsql/share $to/share
+          rm -rf $to/share/locale $to/share/doc $to/share/man $to/lib/pkgconfig
+          find $to/lib -name '*.a' -delete
+          # Signed for no one in particular: Apple silicon runs nothing unsigned
+          find $to -type f \( -perm -100 -o -name '*.dylib' -o -name '*.so' \) -exec sh -c 'file -b "$1" | grep -q Mach-O && codesign --force --sign - "$1"' _ {} \; 2>/dev/null
+          codesign --force --deep --sign - dist/FinPlatform.app
+          codesign --verify --strict dist/FinPlatform.app
+          du -sh dist/FinPlatform.app $to
+      - name: Disk image
+        run: |
+          mkdir -p output disk
+          mv dist/FinPlatform.app disk/
+          ln -s /Applications disk/Applications
+          hdiutil create -volname FinPlatform -srcfolder disk -format UDZO -ov "output/FinPlatform-$VERSION-Mac-${{ matrix.name }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with: { name: "mac-${{ matrix.name }}", path: output/*.dmg, compression-level: 0 }
+      - name: Install it and use it
+        run: |
+          pip install playwright openpyxl pypdf pillow
+          playwright install webkit
+          python desktop/try_installed.py output/*.dmg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "evidence-mac-${{ matrix.name }}", path: evidence, if-no-files-found: ignore }

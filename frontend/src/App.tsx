@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, CalendarDays, ChartNoAxesCombined, Database, FileSpreadsheet, FileUp, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, Palette, ScrollText, Settings } from 'lucide-react'
+import { BookOpen, CalendarDays, ChartNoAxesCombined, Database, FileSpreadsheet, FileUp, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, Palette, Power, ScrollText, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { api, ApiError, type Company, type Me, queryClient } from './api'
@@ -57,6 +57,8 @@ type NavItem = [to: string, label: string, icon: typeof Menu]
 function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
   const { t, name, lang, setLang, toggleDigits } = useI18n()
   const [open, setOpen] = useState(false)
+  const [closed, setClosed] = useState(false)
+  const [quitError, setQuitError] = useState<unknown>(null)
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [picked, pick] = useState(() => localStorage.getItem('fin.company'))
@@ -92,6 +94,8 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
     queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' && q.queryKey[0] !== 'health' })
     navigate('/')
   }
+  const quit = () => api('POST', '/desktop/quit').then(() => setClosed(true), setQuitError)
+  if (closed) return <main className="mx-auto max-w-lg px-4 py-24"><Empty title={t('quit_done')} hint={t('quit_done_hint')} /></main>
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[16.5rem_1fr]">
       <aside className="bg-palm-deep text-white lg:sticky lg:top-0 lg:h-dvh">
@@ -132,6 +136,8 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
             <FootButton onClick={toggleDigits}>{t('numerals')}</FootButton>
             <FootButton icon={KeyRound} onClick={() => { setOpen(false); navigate('/password') }}>{t('change_password')}</FootButton>
             <FootButton icon={LogOut} onClick={signOut}>{t('sign_out')}</FootButton>
+            {desktop && <FootButton icon={Power} onClick={quit}>{t('quit')}</FootButton>}
+            <ErrorNotice error={quitError} />
           </div>
         </div>
       </aside>
