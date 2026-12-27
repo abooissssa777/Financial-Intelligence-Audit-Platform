@@ -306,6 +306,9 @@ def until(what, test, seconds=60):
 def answer_save_dialog(target: Path):
     """Type a path into Windows' own "save as" window and accept it, as a person would."""
     user32 = ctypes.windll.user32
+    user32.SendMessageW.argtypes = user32.PostMessageW.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p)
+    for f in (user32.GetDlgCtrlID, user32.IsWindowVisible, user32.IsWindow):
+        f.argtypes = (ctypes.c_void_p,)
     ours = set(running("FinPlatform.exe"))
     callback = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
 
@@ -314,27 +317,61 @@ def answer_save_dialog(target: Path):
         user32.GetClassNameW(ctypes.c_void_p(handle), text, 100)
         return text.value
 
+    def text(handle) -> str:
+        out = ctypes.create_unicode_buffer(500)
+        user32.SendMessageW(handle, 0x000D, 500, ctypes.cast(out, ctypes.c_void_p))  # WM_GETTEXT
+        return out.value
+
     def each(list_windows) -> list[int]:
         found = []
         list_windows(callback(lambda handle, _: found.append(handle) or True))
         return found
 
-    def ready():
+    def parts(top) -> list[int]:
+        return each(lambda c: user32.EnumChildWindows(ctypes.c_void_p(top), c, None))
+
+    def dialogs() -> list[int]:
+        found = []
         for top in each(lambda c: user32.EnumWindows(c, None)):
             owner = ctypes.c_ulong()
             user32.GetWindowThreadProcessId(ctypes.c_void_p(top), ctypes.byref(owner))
-            if owner.value in ours and name(top) == "#32770" and user32.IsWindowVisible(ctypes.c_void_p(top)):
-                edits = [h for h in each(lambda c, top=top: user32.EnumChildWindows(ctypes.c_void_p(top), c, None)) if name(h) == "Edit"]
-                if edits:
-                    dialog.extend((top, edits[0]))
-                    return True
-        return False
+            if owner.value in ours and name(top) == "#32770" and user32.IsWindowVisible(top):
+                found.append(top)
+        return found
 
-    dialog: list[int] = []
-    until("the save window", ready, 120)
-    time.sleep(1)  # it is still filling in its own suggestion
-    user32.SendMessageW(ctypes.c_void_p(dialog[1]), 0x000C, None, ctypes.c_wchar_p(str(target)))  # WM_SETTEXT
-    user32.PostMessageW(ctypes.c_void_p(dialog[0]), 0x0111, ctypes.c_void_p(1), None)  # WM_COMMAND, IDOK
+    def pick(top, kind: str, number: int) -> int | None:
+        found = [h for h in parts(top) if name(h) == kind]
+        return next((h for h in found if user32.GetDlgCtrlID(h) == number), None)
+
+    def ready() -> bool:
+        return any(pick(top, "Edit", 1001) and pick(top, "Button", 1) for top in dialogs())
+
+    def describe():
+        for top in dialogs():
+            print("window", repr(text(top)))
+            for h in parts(top):
+                if user32.IsWindowVisible(h):
+                    print("  ", name(h), user32.GetDlgCtrlID(h), repr(text(h)))
+
+    def answered() -> bool:
+        """Fill in the name and press Save, again if the window was not ready to take it. True once the window has gone."""
+        for top in dialogs():
+            field, button = pick(top, "Edit", 1001), pick(top, "Button", 1)
+            if field and button:
+                wanted = ctypes.create_unicode_buffer(str(target))
+                user32.SendMessageW(field, 0x000C, None, ctypes.cast(wanted, ctypes.c_void_p))  # WM_SETTEXT
+                if text(field) == str(target):
+                    user32.PostMessageW(button, 0x00F5, None, None)  # BM_CLICK
+        time.sleep(2)
+        return not dialogs()
+
+    try:
+        until("the save window", ready, 60)
+        time.sleep(1)  # it is still filling in its own suggestion
+        until("the save window closed", answered, 30)
+    except AssertionError:
+        describe()
+        raise
 
 
 def native_save(folder: Path):
@@ -343,9 +380,15 @@ def native_save(folder: Path):
     def save(click, name: str) -> Path:
         target = folder / name
         target.unlink(missing_ok=True)
+        started = time.time()
         click()
         answer_save_dialog(target)
-        until(f"{name} saved", lambda: target.exists() and target.stat().st_size > 1000, 90)
+        try:
+            until(f"{name} saved", lambda: target.exists() and target.stat().st_size > 1000, 60)
+        except AssertionError:
+            for root in (folder.parent, Path.home() / "Downloads"):
+                print("new files:", [str(p) for p in root.rglob("*") if p.is_file() and p.stat().st_mtime > started][:40])
+            raise
         time.sleep(1)
         shutil.copy(target, EVIDENCE)
         return target
