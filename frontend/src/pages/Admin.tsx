@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, type Me, type Named, queryClient, type Role, ROLES } from '../api'
 import { useI18n } from '../i18n'
+import { Backups } from './Backups'
 import { Badge, Button, Card, Check, Empty, ErrorNotice, Field, FormModal, Input, Load, Modal, Notice, Page, Select, useAction } from '../ui'
 
 type CompanyRow = Named & { id: string; code: string; base_currency: string; balance_tolerance: string; require_separate_approver: boolean }
@@ -68,6 +69,7 @@ export function Admin({ me, desktop }: { me: Me; desktop?: boolean }) {
           )}
         </Load>
       </section>
+      {desktop && <Backups />}
       {desktop && (
         <section>
           <h2 className="mb-1 text-lg font-semibold">{t('start_over')}</h2>

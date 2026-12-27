@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit
+from ..brand import brand_of
 from ..db import get_db
 from ..engine import partners
 from ..engine.classes import Class
@@ -143,7 +144,7 @@ def statements_file(
     books, report = _built(db, s, start, end, compare)
     if report["blocked"]:
         raise fail(409, "statements_blocked", count=len(report["unmapped"]))
-    name, content = workbook(books, columns(books, start, end, compare), report, lang)
+    name, content = workbook(books, columns(books, start, end, compare), report, lang, brand_of(db, s.company.id))
     audit.record(
         db, request, "statements.export", "statements", None, user_id=s.user.id, company_id=s.company.id,
         after={"start": str(start), "end": str(end), "final": report["final"]},

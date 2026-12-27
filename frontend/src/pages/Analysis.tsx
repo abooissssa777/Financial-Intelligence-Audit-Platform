@@ -79,7 +79,7 @@ function Ratios({ d, method, choose, open }: { d: Data; method: Method; choose: 
   )
 }
 
-function Metric({ m, open }: { m: Ratio; open: (x: Drilled) => void }) {
+export function Metric({ m, open }: { m: Ratio; open: (x: Drilled) => void }) {
   const { t, lang, measure, plain, fig, local } = useI18n()
   const [now, before] = m.values.map((v) => (v === null ? '-' : measure(v, m.unit)))
   const reading = m.reading && local(m.reading[lang]).replace('{value}', plain(m.reading.value, m.unit))
@@ -160,7 +160,7 @@ function Movers({ d }: { d: Data }) {
               <tr key={m.id}>
                 <td className="tabular-nums"><bdi>{m.code}</bdi></td><td>{name(m)}</td>
                 {m.values.map((v, i) => <td key={i} className="amount">{fig(v)}</td>)}
-                <td className={`amount font-semibold ${m.effect.startsWith('-') ? 'text-warn' : 'text-palm'}`}>{fig(m.effect)}</td>
+                <td className={`amount font-semibold ${m.effect.startsWith('-') ? 'text-warn' : 'text-good'}`}>{fig(m.effect)}</td>
               </tr>
             ))}
           </tbody>

@@ -1,6 +1,7 @@
 """The routes and guards that exist only in the installed program."""
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -87,6 +88,7 @@ def fill(http) -> str:
     answer = {"kind": "lease_due", "as_of": "2025-12-31", "amount": "5"}
     call("PUT", f"{path}/statement-answers", json={"answers": [answer], "reason": "made-up"})
     call("PUT", f"{path}/partner-balances/placement", json={"kind": "customer_balances", "names": ["مؤسسة أ"], "line": "customer_advances"})
+    call("PUT", f"{path}/brand/colours", json={"primary": "#1f4e9c"})
     return company["id"]
 
 
@@ -101,7 +103,7 @@ def test_reset_one_company(local):
     local.post("/api/desktop/setup", json=SETUP)
     first = fill(local)
     backups = []
-    local.app.state.backup = lambda: backups.append(rows()) or "copy.dump"
+    local.app.state.host = SimpleNamespace(backup=lambda reason: backups.append(rows()) or f"{reason}.dump")
     # A second company must not lose anything
     other = local.post("/api/admin/companies", json={"code": "2", "name_ar": "ب", "name_en": "B", "require_separate_approver": False}).json()["id"]
     me = local.get("/api/auth/me").json()["id"]
@@ -115,9 +117,9 @@ def test_reset_one_company(local):
     body = {"password": PASSWORD, "company_id": first}
     assert local.post("/api/desktop/reset", json=body | {"password": "wrong"}).status_code == 422
     assert local.post("/api/desktop/reset", json=body | {"company_id": str(uuid.uuid4())}).status_code == 404 and not backups
-    assert local.post("/api/desktop/reset", json=body).json() == {"backup": "copy.dump"} and len(backups) == 1
+    assert local.post("/api/desktop/reset", json=body).json() == {"backup": "reset.dump"} and len(backups) == 1
     left = rows(first)
-    assert {t for t, n in left.items() if n} == {"memberships", "audit_log"} and rows(other) == before
+    assert {t for t, n in left.items() if n} == {"memberships", "company_brands", "audit_log"} and rows(other) == before
     assert local.get(f"/api/companies/{first}/audit-log").json()[0]["action"] == "company.reset"
     with pytest.raises(DBAPIError, match="append-only"), get_engine().begin() as c:
         c.execute(text("DELETE FROM trial_balance_lines"))
@@ -132,13 +134,13 @@ def test_reset_everything(local):
     local.post("/api/desktop/setup", json=SETUP)
     fill(local)
 
-    def broken():
+    def broken(reason):
         raise OSError("disk full")
 
-    local.app.state.backup = broken
+    local.app.state.host = SimpleNamespace(backup=broken)
     before = rows()
     assert local.post("/api/desktop/reset", json={"password": PASSWORD}).status_code == 503 and rows() == before
-    local.app.state.backup = lambda: "copy.dump"
+    local.app.state.host = SimpleNamespace(backup=lambda reason: "copy.dump")
     local.post("/api/admin/users", json={"email": "b@x.sa", "full_name": "B", "password": PASSWORD})
     assert local.post("/api/desktop/reset", json={"password": PASSWORD}).status_code == 200
     assert not any(rows().values())

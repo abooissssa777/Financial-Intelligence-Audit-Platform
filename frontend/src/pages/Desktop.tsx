@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { api, type Me, queryClient } from '../api'
 import { useI18n } from '../i18n'
+import { RestoreDialog } from './Backups'
 import { Button, Card, Check, ErrorNotice, Field, FormModal, Input, Notice } from '../ui'
 
 type Granted = { me: Me; recovery_code: string }
@@ -11,6 +12,7 @@ export function DesktopStart({ recover, back }: { recover?: boolean; back?: () =
   const [granted, setGranted] = useState<Granted | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
+  const [restore, setRestore] = useState(false)
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
@@ -53,8 +55,10 @@ export function DesktopStart({ recover, back }: { recover?: boolean; back?: () =
       </Card>
       <div className="mt-4 flex justify-between">
         <Button look="quiet" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{t('switch_language')}</Button>
+        {!recover && <Button look="quiet" onClick={() => setRestore(true)}>{t('setup_restore')}</Button>}
         {back && <Button look="quiet" onClick={back}>{t('back_to_sign_in')}</Button>}
       </div>
+      {restore && <RestoreDialog onClose={() => setRestore(false)} />}
     </Frame>
   )
 }

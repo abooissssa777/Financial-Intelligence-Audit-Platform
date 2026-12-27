@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { useI18n } from './i18n'
+import { useInFile } from './report'
 import { Card } from './ui'
 
 /** Charts are plain boxes, so they follow the reading direction. Amounts arrive as decimal strings and only their heights use floats. */
@@ -13,29 +14,36 @@ export function ChartCard({ title, sub, legend, table, className, children }: {
 }) {
   const { t, fig } = useI18n()
   const [asTable, setAsTable] = useState(false)
+  const inFile = useInFile()
+  const button = 'text-palm no-print shrink-0 text-[13px] hover:underline'
+  const figures = table && (
+    <div className="-mx-5 overflow-x-auto">
+      <table className="ledger">
+        <thead><tr>{table.head.map((h, i) => <th key={i} className={i ? 'amount' : ''}>{h}</th>)}</tr></thead>
+        <tbody>{table.rows.map((r, i) => <tr key={i}>{r.map((v, c) => c ? <td key={c} className="amount">{v === null ? t('not_available') : fig(v)}</td> : <td key={c}>{v}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+  )
+  const chart = (
+    <>
+      <div className="flex-1">{children}</div>
+      {legend && (
+        <ul className="text-muted mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[13px]">
+          {legend.map(([name, colour]) => <li key={name} className="flex items-center gap-2"><i className="size-2.5 rounded-sm" style={{ background: colour }} />{name}</li>)}
+        </ul>
+      )}
+    </>
+  )
   return (
     <Card className={`flex flex-col p-5 ${className ?? ''}`}>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div><h2 className="font-semibold">{title}</h2>{sub && <p className="text-muted mt-0.5 text-[13px]">{sub}</p>}</div>
-        {table && <button type="button" className="text-palm no-print shrink-0 text-[13px] hover:underline" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>{t(asTable ? 'as_chart' : 'as_table')}</button>}
+        {table && (inFile
+          ? <button type="button" className={button} aria-pressed={false} data-swap="" data-on={t('as_chart')} data-off={t('as_table')}>{t('as_table')}</button>
+          : <button type="button" className={button} aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>{t(asTable ? 'as_chart' : 'as_table')}</button>)}
       </div>
-      {asTable && table ? (
-        <div className="-mx-5 overflow-x-auto">
-          <table className="ledger">
-            <thead><tr>{table.head.map((h, i) => <th key={i} className={i ? 'amount' : ''}>{h}</th>)}</tr></thead>
-            <tbody>{table.rows.map((r, i) => <tr key={i}>{r.map((v, c) => c ? <td key={c} className="amount">{v === null ? t('not_available') : fig(v)}</td> : <td key={c}>{v}</td>)}</tr>)}</tbody>
-          </table>
-        </div>
-      ) : (
-        <>
-          <div className="flex-1">{children}</div>
-          {legend && (
-            <ul className="text-muted mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[13px]">
-              {legend.map(([name, colour]) => <li key={name} className="flex items-center gap-2"><i className="size-2.5 rounded-sm" style={{ background: colour }} />{name}</li>)}
-            </ul>
-          )}
-        </>
-      )}
+      {/* A file holds both, and its own script shows one or the other */}
+      {inFile ? <><div data-chart="">{chart}</div>{figures && <div data-figures="" hidden>{figures}</div>}</> : asTable && figures ? figures : chart}
     </Card>
   )
 }

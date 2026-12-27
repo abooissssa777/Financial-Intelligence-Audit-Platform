@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, CalendarDays, ChartNoAxesCombined, Database, FileSpreadsheet, FileUp, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, ScrollText, Settings } from 'lucide-react'
+import { BookOpen, CalendarDays, ChartNoAxesCombined, Database, FileSpreadsheet, FileUp, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, Palette, ScrollText, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { api, ApiError, type Company, type Me, queryClient } from './api'
+import { useBrand, useBrandColours } from './brand'
 import { CompanyContext } from './company'
 import { useI18n } from './i18n'
 import type { Key } from './messages'
@@ -11,6 +12,7 @@ import { Admin } from './pages/Admin'
 import { Analysis } from './pages/Analysis'
 import { AuditLog } from './pages/AuditLog'
 import { Dashboard } from './pages/Dashboard'
+import { BrandPage } from './pages/BrandPage'
 import { DesktopStart } from './pages/Desktop'
 import { ImportDetail } from './pages/ImportDetail'
 import { Imports } from './pages/Imports'
@@ -60,6 +62,8 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
   const [picked, pick] = useState(() => localStorage.getItem('fin.company'))
   const company: Company | undefined = me.companies.find((c) => c.id === picked) ?? me.companies[0]
   const role = company?.role
+  const brand = useBrand(company?.id)
+  useBrandColours(brand)
   const sees = !!role && role !== 'executive'
   const groups = ([
     ['group_reports', [
@@ -76,6 +80,7 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
       company && ['/overview', t('nav_overview'), Database],
     ]],
     ['group_admin', [
+      role === 'financial_manager' && ['/brand', t('nav_brand'), Palette],
       (role === 'financial_manager' || role === 'internal_auditor') && ['/audit-log', t('nav_audit'), ScrollText],
       me.is_system_admin && ['/admin', t('nav_admin'), Settings],
     ]],
@@ -91,7 +96,7 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
     <div className="min-h-dvh lg:grid lg:grid-cols-[16.5rem_1fr]">
       <aside className="bg-palm-deep text-white lg:sticky lg:top-0 lg:h-dvh">
         <div className="flex items-center justify-between gap-2 px-5 py-3 lg:pt-6 lg:pb-5">
-          <span className="flex items-center gap-3 text-sm leading-snug font-semibold"><img src="/icon.svg" alt="" className="size-9 rounded-lg ring-1 ring-white/20" />{t('app')}</span>
+          <span className="flex items-center gap-3 text-sm leading-snug font-semibold">{brand?.logo ? <img src={brand.logo} alt="" className={`h-11 max-w-24 rounded-lg object-contain p-1.5 ${brand.on_dark ? '' : 'bg-white'}`} /> : <img src="/icon.svg" alt="" className="size-9 rounded-lg ring-1 ring-white/20" />}{t('app')}</span>
           <button type="button" className="rounded p-1 hover:bg-white/10 lg:hidden" aria-expanded={open} aria-label={t('menu')} onClick={() => setOpen(!open)}><Menu className="size-5" /></button>
         </div>
         <div className={`${open ? 'flex' : 'hidden'} flex-col gap-4 px-3 pb-4 lg:flex lg:h-[calc(100%-5.5rem)]`}>
@@ -168,6 +173,7 @@ function CompanyRoutes({ role }: { role: Company['role'] }) {
       <Route path="/periods" element={<Periods />} />
       {role !== 'executive' && <Route path="/imports" element={<Imports />} />}
       {role !== 'executive' && <Route path="/imports/:id" element={<ImportDetail />} />}
+      {role === 'financial_manager' && <Route path="/brand" element={<BrandPage />} />}
       {(role === 'financial_manager' || role === 'internal_auditor') && <Route path="/audit-log" element={<AuditLog />} />}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

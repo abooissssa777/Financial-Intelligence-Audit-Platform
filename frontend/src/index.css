@@ -9,6 +9,10 @@
   --color-palm: #0b6a51;
   --color-palm-deep: #0a3b2f;
   --color-palm-soft: #e4f1ec;
+  --color-accent: #0b6a51;
+  /* Good, warning and bad keep their meaning whatever the company's colours are */
+  --color-good: #0b6a51;
+  --color-good-soft: #e4f1ec;
   --color-warn: #865000;
   --color-warn-soft: #fdf2dc;
   --color-bad: #a82a22;

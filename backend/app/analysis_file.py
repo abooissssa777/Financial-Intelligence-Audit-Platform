@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from openpyxl.styles import Alignment, Border, Font
 
+from .brand import Brand
 from .engine.lines import LINES
 from .statement_file import _AMOUNT, _DOUBLE, _FONT, _THIN, _Book, _money
 
@@ -43,8 +44,8 @@ def say(reading: dict, lang: str, unit: str) -> str:
 
 
 class _Analysis(_Book):
-    def __init__(self, company, found: dict, lang: str):
-        super().__init__(company, found, lang)
+    def __init__(self, company, found: dict, lang: str, brand: Brand):
+        super().__init__(company, found, lang, brand)
         self.a = _T[lang]
         self.span, self.as_at = (self.a[k].format(**found) for k in ("span", "as_at"))
 
@@ -58,7 +59,7 @@ class _Analysis(_Book):
         ws = self.sheet(self.a["ratios"], self.a["ratios"], self.span, (40, 18, 18, 16, 12, 16, 46, 46, 52, 60), wide=True)
         self.head(ws, self.a["head"])
         for g in self.report["groups"]:
-            self.text(ws, ws.max_row + 1, 1, g[self.lang], bold=True, color="0F5C4A")
+            self.text(ws, ws.max_row + 1, 1, g[self.lang], bold=True, color=self.shades["main"])
             for m in (m for m in self.report["ratios"] if m["group"] == g["key"]):
                 n, unit = ws.max_row + 1, self.a["units"][m["unit"]]
                 texts = {
@@ -115,8 +116,8 @@ class _Analysis(_Book):
         ws.freeze_panes = None
 
 
-def analysis_workbook(company, found: dict, lang: str) -> tuple[str, bytes]:
-    b = _Analysis(company, found | {"entries": []}, lang)
+def analysis_workbook(company, found: dict, lang: str, brand: Brand) -> tuple[str, bytes]:
+    b = _Analysis(company, found | {"entries": []}, lang, brand)
     b.ratios()
     b.table("profit", b.span, "of_revenue")
     b.table("position", b.as_at, "of_assets")

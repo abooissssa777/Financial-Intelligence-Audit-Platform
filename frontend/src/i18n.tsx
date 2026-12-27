@@ -64,7 +64,7 @@ function build(lang: Lang, arabicDigits: boolean, cents: boolean) {
   const t = (key: Key, params?: Params): string =>
     messages[lang][key].replace(/\{(\w+)\}/g, (_, p: string) => show(p, params?.[p]))
   return {
-    lang, t, cls, money, fig, local, compact, share, measure, plain, cents, count: (n: number) => count.format(n),
+    lang, digits, t, cls, money, fig, local, compact, share, measure, plain, cents, count: (n: number) => count.format(n),
     monthName: (d: string) => month.format(new Date(d)),
     date: (d: string) => greg.format(new Date(d)),
     hijri: (d: string) => hijri.format(new Date(d)),

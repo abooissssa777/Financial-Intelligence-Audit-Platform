@@ -10,15 +10,17 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import Response
 from openpyxl import Workbook
+from openpyxl.drawing.image import Image
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from .brand import Brand
 from .engine import statements as st
 from .engine.lines import LINES
 from .engine.partners import OPPOSITE
 from .reporting import Columns
 
-_GREEN, _FONT = "0F5C4A", "Arial"
+_FONT = "Arial"
 _AMOUNT = "#,##0;(#,##0);-"  # whole riyals on the page; the cell keeps the exact amount
 _FORMULA = re.compile(r'<c r="(?P<at>[A-Z]+\d+)"(?P<style>(?: s="\d+")?)>(?P<formula><f>[^<]*</f>)<v ?/?>(?:</v>)?</c>')
 _THIN, _DOUBLE = Side(style="thin", color="17231F"), Side(style="double", color="17231F")
@@ -119,7 +121,8 @@ def _money(text: str | None) -> Decimal | None:
 
 
 class _Book:
-    def __init__(self, company, report: dict, lang: str):
+    def __init__(self, company, report: dict, lang: str, brand: Brand):
+        self.logo, self.shades = brand.logo, {k: v[1:].upper() for k, v in brand.shades.items()}
         self.t, self.n, self.lang, self.report, self.company = _T[lang], ("ar", "en").index(lang), lang, report, company
         self.at: dict[tuple[str, str], tuple[str, int]] = {}  # (statement, row key) -> sheet and row it is printed on
         self.results: dict[tuple[str, str], Decimal | str] = {}  # (sheet, cell) -> what its formula gives
@@ -137,6 +140,11 @@ class _Book:
             self.text(ws, ws.max_row + 1 if ws["A1"].value else 1, 1, text, bold=size > 11, size=size)
         if not self.report["final"]:
             self.text(ws, ws.max_row + 1, 1, self.t["draft"], bold=True, color="A82A22")
+        if self.logo:
+            image = Image(io.BytesIO(self.logo))
+            fit = min(150 / image.width, 62 / image.height)
+            image.width, image.height = image.width * fit, image.height * fit
+            ws.add_image(image, f"{get_column_letter(len(widths))}1")
         ws.append([])
         ws.page_setup.paperSize, ws.page_setup.orientation = 9, "landscape" if wide else "portrait"
         ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
@@ -155,7 +163,7 @@ class _Book:
         r = ws.max_row + 1
         for i, title in enumerate(titles, 1):
             c = self.text(ws, r, i, title, bold=True, color="FFFFFF", wrap=True)
-            c.fill = PatternFill("solid", fgColor=_GREEN)
+            c.fill = PatternFill("solid", fgColor=self.shades["main"])
             if i > 1:
                 c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         ws.row_dimensions[r].height = 32
@@ -249,7 +257,7 @@ class _Book:
                 if columns[c][0]:
                     self.formula(ws, top, c + 4, f"=SUM({letter}{top + 1}:{letter}{last})", sum((x[c] for _, x in found[k].values()), Decimal(0)))
             for c in range(1, len(columns) + (5 if key != "equity" else 4)):
-                ws.cell(top, c).fill = PatternFill("solid", fgColor="E8F0ED")
+                ws.cell(top, c).fill = PatternFill("solid", fgColor=self.shades["soft"])
             if place := self.at.get((key, k)):
                 sheet, r = place
                 same = ",".join(f"ABS({get_column_letter(c + 4)}{top}-'{sheet}'!{get_column_letter(c + 2)}{r})<0.005" for c in range(len(columns)) if columns[c][0])
@@ -365,8 +373,8 @@ class _Book:
         ws.freeze_panes = None
 
 
-def workbook(books, columns: Columns, report: dict, lang: str) -> tuple[str, bytes]:
-    b = _Book(books.company, report, lang)
+def workbook(books, columns: Columns, report: dict, lang: str, brand: Brand) -> tuple[str, bytes]:
+    b = _Book(books.company, report, lang, brand)
     m, now, before = books.mapping, columns.now, columns.before
     shown = [k for k in ("position", "profit", "comprehensive", "equity", "cash_flows") if k == "equity" or any(report["statements"][k]["available"])]
     for key in shown:

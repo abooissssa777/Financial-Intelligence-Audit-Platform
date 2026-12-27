@@ -3,6 +3,7 @@
 python desktop/try_installed.py FinPlatform-Setup.exe
 Figures come from backend/tests/workbooks.py and are fictional. Screenshots go to evidence/."""
 
+import ctypes
 import io
 import os
 import re
@@ -13,6 +14,7 @@ import time
 from pathlib import Path
 
 from openpyxl import load_workbook
+from PIL import Image, ImageDraw
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).parents[1]
@@ -210,6 +212,73 @@ def analysis(page):
     assert "النسب المالية" in load_workbook(io.BytesIO(bytes(data))).sheetnames
 
 
+def identity(page):
+    """A made-up logo: green with some red. The program and its files take these colours."""
+    im = Image.new("RGB", (900, 400), "white")
+    draw = ImageDraw.Draw(im)
+    draw.ellipse((60, 60, 340, 340), fill="#1c8a3c")
+    draw.rectangle((420, 150, 840, 250), fill="#a01c1c")
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    page.get_by_role("link", name="هوية الشركة").click()
+    page.locator("[name=logo]").set_input_files({"name": "شعار.png", "mimeType": "image/png", "buffer": out.getvalue()})
+    expect(page.get_by_role("button", name="تغيير الشعار")).to_be_visible(timeout=30_000)
+    # The green of the logo, a little darker so that white text on it can be read
+    expect(page.locator("html")).to_have_attribute("style", re.compile("--color-palm: #1[a-c]8"), timeout=30_000)
+    shot(page, "13-identity")
+
+
+def files(page, save):
+    """The statements as PDF, the dashboard as PDF and as a page. `save(click, name)` presses, answers "save as" and returns the file."""
+    from pypdf import PdfReader
+
+    page.get_by_role("link", name="القوائم المالية", exact=True).first.click()
+    made = save(lambda: page.get_by_role("button", name="تنزيل PDF").click(), "القوائم.pdf")
+    pages = PdfReader(made).pages
+    assert len(pages) == 5 and NET_PROFIT in "".join(p.extract_text() for p in pages), len(pages)
+    page.get_by_role("link", name="لوحة المؤشرات").click()
+    made = save(lambda: page.get_by_role("button", name="تنزيل PDF").click(), "لوحة.pdf")
+    assert PdfReader(made).pages[0].mediabox.width > PdfReader(made).pages[0].mediabox.height
+    text = save(lambda: page.get_by_role("button", name="تنزيل HTML").click(), "لوحة.html").read_text("utf-8")
+    assert "7.87" in text and "data-tab" in text and "data:font/woff2" in text and "data:image/png" in text
+    assert not re.search(r"""(src|href)=["']?(http|/)|url\(["']?(http|/)""", text), "the page needs something outside it"
+
+
+def sign_in(page):
+    page.locator("[name=email]").fill(EMAIL)
+    page.locator("[name=password]").fill(PASSWORD)
+    page.locator("[name=password]").press("Enter")
+    expect(page.get_by_role("link", name="حالة البيانات")).to_be_visible(timeout=30_000)
+
+
+def save_backup(page, save) -> Path:
+    page.get_by_role("link", name="الإدارة", exact=True).click()
+    made = save(lambda: page.get_by_role("button", name="حفظ نسخة احتياطية").click(), "نسختي.dump")
+    expect(page.get_by_text("حُفظت النسخة هنا")).to_be_visible(timeout=60_000)
+    return made
+
+
+def bring_back(page, file: Path | None):
+    """From a chosen file on the first-run screen, or from the program's own list in the administration page."""
+    if file:
+        page.get_by_role("button", name="عندي نسخة احتياطية").click()
+    else:
+        page.get_by_role("link", name="الإدارة", exact=True).click()
+        page.get_by_role("button", name="استرجاع نسخة").click()
+    dialog = page.get_by_role("dialog")
+    if file:
+        dialog.locator("[name=file]").set_input_files(file)
+    else:
+        dialog.get_by_text("قبل المسح").last.click()  # the oldest one, made before the company was cleared
+        dialog.locator("[name=password]").fill(PASSWORD)
+    shot(page, "14-restore-file" if file else "15-restore-list")
+    dialog.get_by_role("button", name="استرجاع", exact=True).click()
+    expect(page.get_by_role("dialog").get_by_text(EMAIL)).to_be_visible(timeout=120_000)
+    page.get_by_role("button", name="متابعة").click()
+    sign_in(page)
+    check_books(page)
+
+
 def check_books(page):
     page.get_by_role("link", name="حالة البيانات").click()
     expect(page.get_by_text(CLOSING).first).to_be_visible(timeout=30_000)
@@ -232,6 +301,56 @@ def until(what, test, seconds=60):
             return
         time.sleep(0.25)
     raise AssertionError(f"timed out: {what}")
+
+
+def answer_save_dialog(target: Path):
+    """Type a path into Windows' own "save as" window and accept it, as a person would."""
+    user32 = ctypes.windll.user32
+    ours = set(running("FinPlatform.exe"))
+    callback = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def name(handle) -> str:
+        text = ctypes.create_unicode_buffer(100)
+        user32.GetClassNameW(ctypes.c_void_p(handle), text, 100)
+        return text.value
+
+    def each(list_windows) -> list[int]:
+        found = []
+        list_windows(callback(lambda handle, _: found.append(handle) or True))
+        return found
+
+    def ready():
+        for top in each(lambda c: user32.EnumWindows(c, None)):
+            owner = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(ctypes.c_void_p(top), ctypes.byref(owner))
+            if owner.value in ours and name(top) == "#32770" and user32.IsWindowVisible(ctypes.c_void_p(top)):
+                edits = [h for h in each(lambda c, top=top: user32.EnumChildWindows(ctypes.c_void_p(top), c, None)) if name(h) == "Edit"]
+                if edits:
+                    dialog.extend((top, edits[0]))
+                    return True
+        return False
+
+    dialog: list[int] = []
+    until("the save window", ready, 120)
+    time.sleep(1)  # it is still filling in its own suggestion
+    user32.SendMessageW(ctypes.c_void_p(dialog[1]), 0x000C, None, ctypes.c_wchar_p(str(target)))  # WM_SETTEXT
+    user32.PostMessageW(ctypes.c_void_p(dialog[0]), 0x0111, ctypes.c_void_p(1), None)  # WM_COMMAND, IDOK
+
+
+def native_save(folder: Path):
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def save(click, name: str) -> Path:
+        target = folder / name
+        target.unlink(missing_ok=True)
+        click()
+        answer_save_dialog(target)
+        until(f"{name} saved", lambda: target.exists() and target.stat().st_size > 1000, 90)
+        time.sleep(1)
+        shutil.copy(target, EVIDENCE)
+        return target
+
+    return save
 
 
 class Window:
@@ -336,13 +455,27 @@ def main(setup: str):
             check_books(w.page)
             print("PASS update keeps the books; password recovery")
 
+            save = native_save(home / "ملفاتي")
+            identity(w.page)
+            files(w.page, save)
+            print("PASS logo and colours; statements and dashboard as PDF and HTML through the save window")
+            mine = save_backup(w.page, save)
+            restore(folder, mine)
+
             backup = Path(clear(w.page, company=True))
             assert backup.parent == folder / "backups", backup
             restore(folder, backup, live=False)
             assert Path(clear(w.page, company=False)).exists() and backup.exists()
-            set_up(w.page)
-            w.close()
             print("PASS one company and then everything cleared, each after a backup that restores")
+            bring_back(w.page, mine)
+            identity_kept = w.page.locator("aside img").get_attribute("src")
+            assert identity_kept.startswith("data:image/png")
+            w.page.get_by_role("link", name="الإدارة", exact=True).click()
+            clear(w.page, company=True)
+            bring_back(w.page, None)
+            assert list((folder / "backups").glob("before-restore-*.dump"))
+            w.close()
+            print("PASS a saved backup on a first run, and the program's own copy, both brought back from the interface")
 
         subprocess.run([APP.parent / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES"], check=True)
         until("program removed", lambda: not APP.exists())

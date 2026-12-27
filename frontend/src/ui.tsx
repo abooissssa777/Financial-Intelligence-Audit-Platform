@@ -106,7 +106,7 @@ export const Empty = ({ title, hint, children }: { title: string; hint?: string;
 )
 
 const TONES = {
-  green: 'bg-palm-soft text-palm', amber: 'bg-warn-soft text-warn', red: 'bg-bad-soft text-bad', grey: 'bg-paper text-muted border border-rule',
+  green: 'bg-good-soft text-good', amber: 'bg-warn-soft text-warn', red: 'bg-bad-soft text-bad', grey: 'bg-paper text-muted border border-rule',
 }
 export const Badge = ({ tone = 'grey', children }: { tone?: keyof typeof TONES; children: ReactNode }) => (
   <span className={cx('inline-block rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap', TONES[tone])}>{children}</span>

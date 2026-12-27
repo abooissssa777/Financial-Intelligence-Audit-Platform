@@ -14,7 +14,11 @@ has their own books on their own computer; nothing is shared or sent anywhere.
 - Books: `C:\ProgramData\FinPlatform\<account id>`, readable by that Windows account and administrators. Updating or
   uninstalling leaves them in place.
 - A copy is taken on the first opening of each day, in `backups` in the same folder; the newest 14 stay. They protect
-  against mistakes, not against losing the disk. There is no restore button yet: use `pg_restore`.
+  against mistakes, not against losing the disk. *Administration* saves another copy anywhere, such as a USB drive.
+- *Administration*, or the first screen on a new computer, brings back a saved file or one of the kept copies. The current
+  books are first saved as `before-restore-<time>.dump`. The file is read in a separate database by a role with no other
+  rights, only its rows are taken, and the books are replaced last in one step (`backend/app/backup.py`). Copies of earlier
+  versions are upgraded; one from a newer version is refused.
 - *Administration* can clear one company or return the program to its first run. It asks for the password and first saves
   `before-reset-<time>.dump` in `backups`, which the daily clean-up leaves alone. Without that copy nothing is cleared.
   A hosted server has no such button.
@@ -113,6 +117,16 @@ year. `backend/app/engine/analysis.py` holds every formula, its reading, its ris
 - **Months** appear only when their own trial balances are posted. They are never estimated from a longer period.
 
 Results are in [docs/analysis-test-report.md](docs/analysis-test-report.md).
+
+## Files to download, and the company's identity
+
+- **Statements**: Excel or PDF. **Dashboard**: PDF, or one HTML file that opens in any browser without a connection, with tabs,
+  figures behind each chart and the formula behind each ratio. It asks whether to name customers and suppliers.
+- Files are drawn by the same components as the screen (`frontend/src/report.tsx`), so the figures are the same. The Windows
+  program prints them to PDF in a hidden window; on a server the browser's print window does it.
+- *Company identity* holds a logo and two colours per company, first taken from the logo. `backend/app/engine/colours.py`
+  darkens them where text needs it and picks chart colours that colour-blind readers can tell apart. Green, amber and red for
+  good, warning and bad do not change.
 
 ## Layout
 

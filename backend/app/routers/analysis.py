@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from .. import audit
 from ..analysis import build_analysis
 from ..analysis_file import analysis_workbook
+from ..brand import brand_of
 from ..db import get_db
 from ..engine.analysis import Method
 from ..errors import fail
@@ -44,7 +45,7 @@ def analysis_file(
     books, found = _built(db, s, start, end, method)
     if found["blocked"]:
         raise fail(409, "statements_blocked", count=len(found["unmapped"]))
-    name, content = analysis_workbook(books.company, found, lang)
+    name, content = analysis_workbook(books.company, found, lang, brand_of(db, s.company.id))
     audit.record(
         db, request, "analysis.export", "analysis", None, user_id=s.user.id, company_id=s.company.id,
         after={"start": str(start), "end": str(end), "average": method.average, "annualise": method.annualise},

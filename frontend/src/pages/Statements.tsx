@@ -6,6 +6,7 @@ import { useCompany, useResource } from '../company'
 import { useI18n } from '../i18n'
 import type { Key } from '../messages'
 import { type PeriodOption, PeriodPage } from '../period'
+import { Logo, ReportFiles } from '../report'
 import { Badge, Button, Card, Empty, linkLook, Load, Modal, Notice, Select, Tabs } from '../ui'
 import { AddEntry, Entries } from './StatementEntries'
 import { Answers } from './StatementAnswers'
@@ -27,12 +28,48 @@ export function Statements() {
     <PeriodPage
       title={t('nav_statements')} none={<Empty title={t('st_none')} hint={t('st_none_hint')} />}
       actions={(p) => (
-        <a className={linkLook.main} href={`/api${base}/statements/file?start=${p.start}&end=${p.end}&lang=${lang}&compare=${compare}`}><Download className="size-4" />{t('export_excel')}</a>
+        <>
+          <ReportFiles<Report>
+            report="statements" kinds={['pdf']} title={t('nav_statements')} start={p.start} end={p.end}
+            path={`/statements?start=${p.start}&end=${p.end}&compare=${compare}`} draw={(r) => !r.blocked && <StatementsFile r={r} />}
+          />
+          <a className={linkLook.plain} href={`/api${base}/statements/file?start=${p.start}&end=${p.end}&lang=${lang}&compare=${compare}`}><Download className="size-4" />{t('export_excel')}</a>
+        </>
       )}
     >
       {(p) => <Period key={p.start + p.end} period={p} compare={compare} setCompare={(c) => setParams((old) => { old.set('compare', c); return old }, { replace: true })} />}
     </PeriodPage>
   )
+}
+
+/** Every statement on its own sheet, then what still needs review. */
+function StatementsFile({ r }: { r: Ready }) {
+  const { t, time } = useI18n()
+  const issue = useIssueText()
+  const tabs = TABS.filter((x) => (x === 'equity' ? r.statements.equity.tables.some(Boolean) : r.statements[x].available.some(Boolean)) && !(x === 'comprehensive' && r.statements.comprehensive.no_other))
+  const main = r.issues.filter((i) => i.severity !== 'info')
+  return (
+    <div className="text-ink">
+      {tabs.map((tab) => (
+        <article key={tab} className={`sheet ${tab === 'equity' ? 'wide' : ''}`}>
+          <Heading report={r} tab={tab} />
+          {tab === 'equity' ? <Equity report={r} /> : <Table report={r} tab={tab} open={() => {}} />}
+        </article>
+      ))}
+      <article className="sheet">
+        <h2 className="text-palm border-palm mb-4 border-b-2 pb-2 text-lg font-semibold">{t('st_notes')}</h2>
+        {r.issues.length === 0 && <p>{t('st_done')}</p>}
+        {main.length > 0 && <><p className="text-warn mb-2 font-semibold">{t('st_points')}</p><ul className="mb-5 list-disc space-y-1.5 ps-5">{main.map((i, n) => <li key={n}>{issue(i)}</li>)}</ul></>}
+        {main.length < r.issues.length && <ul className="text-muted list-disc space-y-1.5 ps-5">{r.issues.filter((i) => i.severity === 'info').map((i, n) => <li key={n}>{issue(i)}</li>)}</ul>}
+        <p className="text-muted mt-6 text-xs">{t('made_at', { time: time(new Date().toISOString()) })}</p>
+      </article>
+    </div>
+  )
+}
+
+function useIssueText() {
+  const { coded, date } = useI18n()
+  return (i: Issue) => coded('i', i.code, i.params.day ? { ...i.params, day: date(String(i.params.day)) } : i.params)
 }
 
 /** Accounts that still need a line hold every report up. */
@@ -103,11 +140,13 @@ function Heading({ report: r, tab }: { report: Ready; tab: Tab }) {
   const { t, name, date, hijri } = useI18n()
   const { company } = useCompany()
   return (
-    <div className="border-rule border-t px-4 pt-6 pb-5 text-center">
+    <div className="border-rule relative border-t px-4 pt-6 pb-5 text-center">
+      <Logo className="mx-auto mb-3 h-16 max-w-44 sm:absolute sm:start-6 sm:top-6 sm:mb-0" />
       <p className="text-muted text-sm">{name(company)}</p>
       <h2 className="mt-1 text-xl font-semibold">{t(`title_${tab}`)}</h2>
       <p className="mt-1 text-sm">{tab === 'position' ? <>{t('as_at', { date: date(r.end) })} · {hijri(r.end)}</> : t('span', { start: date(r.start), end: date(r.end) })}</p>
       <p className="text-muted mt-1 text-xs">{t('st_currency', { currency: r.currency })} {tab === 'cash_flows' && t('st_indirect')}</p>
+      {!r.final && <p className="text-warn mt-1 text-xs font-semibold">{t('st_open')}</p>}
     </div>
   )
 }
@@ -119,9 +158,9 @@ export function CentsButton() {
 
 /** What stands between a draft and finished statements, each with the step that settles it. */
 function Points({ report, open }: { report: Ready; open: (o: Open) => void }) {
-  const { t, coded, date } = useI18n()
+  const { t } = useI18n()
   const { canPrepare } = useCompany()
-  const text = (i: Issue) => coded('i', i.code, i.params.day ? { ...i.params, day: date(String(i.params.day)) } : i.params)
+  const text = useIssueText()
   const action = (i: Issue) => {
     if (!canPrepare) return null
     if (i.code === 'st_unexplained') {

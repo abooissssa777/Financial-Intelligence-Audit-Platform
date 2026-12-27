@@ -1,28 +1,35 @@
-"""First run, password recovery and starting over on a personal computer, where no administrator exists to do them.
+"""First run, password recovery, backups and starting over on a personal computer, where no administrator exists to do them.
+
+launcher.py puts what only the Windows program can do in `app.state.host`: `backup(reason)`, `save_copy()`, `pg_restore()`,
+`pdf(page)`, the `pages` it is printing, the folder `backups` and the path `migrations`.
 
 Mounted only when FIN_DESKTOP is set; a hosted server never exposes these routes."""
 
 import logging
 import secrets
+import shutil
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from .. import audit
+from ..backup import Restore, Unusable, listed
 from ..config import get_settings
-from ..db import get_db
+from ..db import get_db, new_session
 from ..errors import fail
-from ..models import AuditLog, Base, Company, ImportBatch, ImportRow, Membership, Role, User
+from ..models import AuditLog, Base, Company, CompanyBrand, ImportBatch, ImportRow, Membership, Role, User
 from ..security import (
     COOKIE,
     check_new_password,
     close_sessions,
     current_user,
     hash_password,
+    session_user,
     system_admin,
     verify_password,
 )
@@ -145,7 +152,8 @@ class ResetIn(BaseModel):
     company_id: uuid.UUID | None = None  # None clears the whole program
 
 
-KEPT = {Membership.__table__, AuditLog.__table__}  # who may open the company, and the record of what was done
+# Who may open the company, how it looks, and the record of what was done
+KEPT = {Membership.__table__, CompanyBrand.__table__, AuditLog.__table__}
 
 
 @router.post("/reset")
@@ -159,7 +167,7 @@ def reset(
     if body.company_id and not company:
         raise fail(404, "not_found")
     try:
-        backup = request.app.state.backup()
+        backup = request.app.state.host.backup("reset")
     except Exception:
         log.exception("no backup, so nothing was cleared")
         raise fail(503, "backup_failed") from None
@@ -187,3 +195,88 @@ def reset(
     db.commit()
     log.info("cleared %s after backup %s", company.id if company else "everything", backup)
     return {"backup": backup}
+
+
+def owner(request: Request, db: Session = Depends(get_db)) -> User | None:
+    """The administrator, or None on a first run, when there are no books to protect and no account to sign in with."""
+    if db.scalar(select(User.id).limit(1)) is None:
+        return None
+    return system_admin(current_user(session_user(request, db)))
+
+
+@router.get("/backups")
+def backups(request: Request, _: User | None = Depends(owner)):
+    return listed(request.app.state.host.backups)
+
+
+@router.post("/backups/save")
+def save_backup(request: Request, user: User = Depends(system_admin), db: Session = Depends(get_db)):
+    """A copy of everything where the user chooses. `saved` is None when they closed the window without choosing."""
+    try:
+        saved = request.app.state.host.save_copy()
+    except Exception:
+        log.exception("the copy was not saved")
+        raise fail(503, "backup_not_saved") from None
+    if saved:
+        audit.record(db, request, "database.backup", "database", None, user_id=user.id, after={"file": saved})
+        db.commit()
+    return {"saved": saved}
+
+
+_restoring = threading.Lock()
+
+
+@router.post("/restore")
+def restore(
+    request: Request, response: Response, password: str = Form(""), name: str = Form(""), file: UploadFile | None = None,
+    user: User | None = Depends(owner), db: Session = Depends(get_db),
+):  # fmt: skip
+    """Replace everything with a backup: one the program kept (`name`) or a file. The current books are copied first."""
+    if user and not verify_password(user.password_hash, password):
+        raise fail(422, "current_password_wrong")
+    host = request.app.state.host
+    if not file and name not in {x["name"] for x in listed(host.backups)}:
+        raise fail(404, "not_found")
+    who = user and user.id
+    db.close()  # the database under this connection is about to be replaced
+    with _restoring:
+        dump = host.backups / ("chosen.partial" if file else name)
+        try:
+            if file:
+                with open(dump, "wb") as f:
+                    shutil.copyfileobj(file.file, f)
+            with Restore(dump, host.migrations, host.pg_restore) as r:
+                r.load()
+                try:
+                    before = host.backup("restore") if who else None
+                except Exception:
+                    log.exception("no backup, so nothing was replaced")
+                    raise fail(503, "backup_failed_restore") from None
+                r.swap()
+        except Unusable as e:
+            log.warning("backup not restored: %s", e.code, exc_info=e)
+            raise fail(422, e.code) from None
+        finally:
+            if file:
+                dump.unlink(missing_ok=True)
+    with new_session() as fresh:
+        known = who and fresh.get(User, who)
+        for company in fresh.scalars(select(Company)):
+            audit.record(
+                fresh, request, "database.restore", "database", None, user_id=known and known.id, company_id=company.id,
+                after={"from": file.filename if file else name, "backup": before},
+            )  # fmt: skip
+        fresh.commit()
+        emails = list(fresh.scalars(select(User.email).where(User.is_active).order_by(User.email)))
+    response.delete_cookie(COOKIE)
+    log.info("restored %s; the books before it are in %s", "a chosen file" if file else name, before)
+    return {"backup": before, "emails": emails}
+
+
+@router.get("/print/{token}")
+def print_page(token: str, request: Request):
+    """The finished report the hidden window is about to print. It answers once, and the page can run nothing."""
+    if (page := request.app.state.host.pages.pop(token, None)) is None:
+        raise fail(404, "not_found")
+    policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+    return Response(page, media_type="text/html; charset=utf-8", headers={"Content-Security-Policy": policy})

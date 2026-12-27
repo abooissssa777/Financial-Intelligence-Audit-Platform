@@ -9,7 +9,7 @@ export function Growth({ change, pct, good }: { change: string | null; pct: stri
   if (change === null) return <span className="text-muted text-xs">{t('no_comparison')}</span>
   const value = Number(change)
   const Icon = value > 0 ? ArrowUp : value < 0 ? ArrowDown : Minus
-  const tone = !good || !value ? 'text-muted' : (value > 0) === (good === 'up') ? 'text-palm' : 'text-warn'
+  const tone = !good || !value ? 'text-muted' : (value > 0) === (good === 'up') ? 'text-good' : 'text-warn'
   // No percentage from zero or from a loss to a profit: the amount says it instead
   return <span className={`inline-flex items-center gap-1 text-[13px] font-medium whitespace-nowrap ${tone}`}><Icon className="size-3.5" aria-hidden />{pct === null ? compact(change.replace('-', '')) : share(pct.replace('-', ''))}<span className="sr-only">{t(value > 0 ? 'rose' : value < 0 ? 'fell' : 'same')}</span></span>
 }

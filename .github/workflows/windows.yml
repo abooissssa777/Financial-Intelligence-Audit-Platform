@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: 1.5.0
+  VERSION: 1.6.0
   POSTGRES: 16.16-1
 jobs:
   build:
@@ -56,7 +56,7 @@ jobs:
         with: { name: installer, path: output/*.exe, compression-level: 0 }
       - name: Install it and use it
         run: |
-          pip install playwright openpyxl
+          pip install playwright openpyxl pypdf
           python desktop/try_installed.py (Get-ChildItem output/*.exe).FullName
       - uses: actions/upload-artifact@v4
         if: always()

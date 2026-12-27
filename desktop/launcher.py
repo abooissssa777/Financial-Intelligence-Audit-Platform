@@ -4,7 +4,9 @@ Everything listens on 127.0.0.1 only. Books live in C:\\ProgramData\\FinPlatform
 Windows account that created them. That path is always plain ASCII, which PostgreSQL needs and a user profile under an
 Arabic name does not give."""
 
+import base64
 import ctypes
+import json
 import logging
 import os
 import re
@@ -99,8 +101,8 @@ class Database:
     def url(self) -> str:
         return f"postgresql+psycopg://fin:{self.secret.read_text()}@127.0.0.1:{self.port}/fin"
 
-    def tool(self, name: str, *args: object, **kw) -> int:
-        env = os.environ | {"PGPASSWORD": self.secret.read_text(), "PGCLIENTENCODING": "UTF8"}
+    def tool(self, name: str, *args: object, password: str | None = None, **kw) -> int:
+        env = os.environ | {"PGPASSWORD": password or self.secret.read_text(), "PGCLIENTENCODING": "UTF8"}
         return run(PG / f"{name}.exe", *args, out=self.log, env=env, **kw).returncode
 
     def need(self, name: str, *args: object, **kw) -> None:
@@ -151,10 +153,10 @@ class Database:
         for old in sorted(self.backups.glob("[0-9]*.dump"))[:-KEEP_BACKUPS]:
             old.unlink()
 
-    def backup_before_reset(self) -> str:
-        """A copy of its own, which the daily clean-up never removes. Returns where it is."""
+    def backup_before(self, reason: str) -> str:
+        """A copy before a "reset" or a "restore", which the daily clean-up never removes. Returns where it is."""
         self.backups.mkdir(exist_ok=True)
-        target = self.backups / f"before-reset-{datetime.now():%Y-%m-%d-%H%M%S}.dump"
+        target = self.backups / f"before-{reason}-{datetime.now():%Y-%m-%d-%H%M%S}.dump"
         self.copy(target)
         return str(target)
 
@@ -164,6 +166,105 @@ class Database:
             "pg_dump", "-h", "127.0.0.1", "-p", self.port, "-U", "fin", "-Fc", "-f", partial, "fin", timeout=900
         )
         partial.replace(target)
+
+
+class Host:
+    """What the interface asks of Windows, handed to the API as `app.state.host` (see app/routers/desktop.py)."""
+
+    def __init__(self, db: Database, window):
+        self.db, self.window = db, window
+        self.backups, self.backup, self.migrations = db.backups, db.backup_before, str(BUNDLE / "alembic")
+        self.pages: dict[str, str] = {}  # finished reports waiting for the hidden window to open them, each once
+        self.address = ""
+        self.printing = threading.Lock()
+
+    def pg_restore(self, *args: object, password: str) -> int:
+        return self.db.tool("pg_restore", *args, password=password, timeout=900)
+
+    @staticmethod
+    def on_screen(window, action):
+        """Run `action(form)` on the thread that owns the windows, which Windows Forms requires, and return its result."""
+        from System import Func, Type
+
+        out = {}
+
+        def go():
+            try:
+                out["result"] = action(window.native)
+            except Exception as e:
+                out["error"] = e
+
+        window.native.Invoke(Func[Type](go))
+        if "error" in out:
+            raise out["error"]
+        return out["result"]
+
+    def save_copy(self) -> str | None:
+        """Ask where, then put a fresh copy there. None when the person closed the window without choosing."""
+
+        def ask(form):
+            import System.Windows.Forms as WinForms
+
+            d = WinForms.SaveFileDialog()
+            d.Title = "حفظ نسخة احتياطية - Save a backup"
+            d.Filter = "نسخة احتياطية - Backup (*.dump)|*.dump"
+            d.DefaultExt, d.AddExtension, d.RestoreDirectory = "dump", True, True
+            d.FileName = f"FinPlatform-backup-{datetime.now():%Y-%m-%d-%H%M}.dump"
+            return d.FileName if d.ShowDialog(form) == WinForms.DialogResult.OK else None
+
+        if not (chosen := self.on_screen(self.window, ask)):
+            return None
+        # PostgreSQL's tools cannot write to a path with Arabic in it, so the copy is made here and then moved there
+        self.backups.mkdir(exist_ok=True)
+        made = self.backups / "saving.tmp"
+        try:
+            self.db.copy(made)
+            shutil.copyfile(made, chosen)
+        finally:
+            made.unlink(missing_ok=True)
+        return chosen
+
+    def pdf(self, page: str) -> bytes:
+        """Print a finished page to PDF in a hidden window: the same engine that shows it, so Arabic and charts match."""
+        import webview
+
+        with self.printing:
+            token = secrets.token_urlsafe(24)
+            self.pages[token] = page
+            window = webview.create_window("PDF", url=f"{self.address}api/desktop/print/{token}", hidden=True)
+            try:
+                end = time.monotonic() + 60
+                while True:
+                    ready = self.devtools(window, "Runtime.evaluate", {
+                        "expression": "document.fonts.ready.then(() => document.readyState + ' ' + location.pathname)",
+                        "awaitPromise": True,
+                    })  # fmt: skip
+                    if ready and ready["result"].get("value", "").startswith("complete /api/desktop/print/"):
+                        break
+                    if time.monotonic() > end:
+                        raise TimeoutError("the page did not open")
+                    time.sleep(0.1)
+                made = self.devtools(window, "Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
+                return base64.b64decode(made["data"])
+            finally:
+                self.pages.pop(token, None)
+                window.destroy()
+
+    def devtools(self, window, method: str, params: dict) -> dict | None:
+        """One DevTools command to a window. None while it is still starting."""
+
+        def start(form):
+            core = form.browser.webview.CoreWebView2
+            return core and core.CallDevToolsProtocolMethodAsync(method, json.dumps(params))
+
+        if not (window.native and (task := self.on_screen(window, start))):
+            return None
+        end = time.monotonic() + 120
+        while not task.IsCompleted:
+            if time.monotonic() > end:
+                raise TimeoutError(method)
+            time.sleep(0.05)
+        return json.loads(task.Result)
 
 
 class Program:
@@ -180,7 +281,7 @@ class Program:
                     return
                 self.running = True
                 self.db.start()
-                url = self.serve()
+                url = self.serve(window)
             if not self.closing.is_set():
                 window.load_url(url)
         except Exception:
@@ -188,7 +289,7 @@ class Program:
             if not self.closing.is_set():
                 window.load_html(FAILED.replace("{log}", str(self.folder / "logs")))
 
-    def serve(self) -> str:
+    def serve(self, window) -> str:
         os.environ |= {
             "FIN_DATABASE_URL": self.db.url(),
             "FIN_DESKTOP": "true",
@@ -210,15 +311,16 @@ class Program:
 
         from app.main import app
 
-        app.state.backup = self.db.backup_before_reset
         port = free_port(WEB_PORT)
+        host = app.state.host = Host(self.db, window)
+        host.address = f"http://127.0.0.1:{port}/"
         self.server = uvicorn.Server(
             uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, access_log=False, server_header=False)
         )
         threading.Thread(target=self.server.run, daemon=True).start()
         for _ in range(300):
             if self.server.started:
-                return f"http://127.0.0.1:{port}/"
+                return host.address
             time.sleep(0.1)
         raise RuntimeError("the server did not start")
 

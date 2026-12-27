@@ -26,6 +26,7 @@ PERMISSIONS: dict[str, set[Role]] = {
     "read_imports": {Role.accountant, Role.financial_manager, Role.internal_auditor},
     "prepare": {Role.accountant, Role.financial_manager},
     "approve": {Role.financial_manager},
+    "brand": {Role.financial_manager},
     "manage_periods": {Role.financial_manager},
     "read_audit": {Role.financial_manager, Role.internal_auditor},
 }

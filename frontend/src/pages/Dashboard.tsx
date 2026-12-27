@@ -3,13 +3,15 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import type { Analysis, AnalysisData, Headline } from '../api'
 import { ChartCard, Columns, type Series, Split, Waterfall } from '../charts'
-import { useResource, useYears } from '../company'
+import { useCompany, useResource, useYears } from '../company'
 import { Drill, type Drilled } from '../Drill'
 import { useI18n } from '../i18n'
 import type { Key } from '../messages'
 import { type PeriodOption, PeriodPage } from '../period'
 import { Growth, RatioStatus } from '../trend'
 import { Card, linkLook, Load } from '../ui'
+import { Logo, ReportFiles, useInFile } from '../report'
+import { Metric } from './Analysis'
 import type { Status } from './Overview'
 import { Blocked } from './Statements'
 
@@ -27,7 +29,15 @@ export function Dashboard() {
   return (
     <PeriodPage
       title={t('nav_dashboard')} none={<FirstSteps />}
-      actions={() => <><Link className={linkLook.plain} to="/statements">{t('nav_statements')}</Link><Link className={linkLook.main} to="/analysis">{t('nav_analysis')}</Link></>}
+      actions={(p) => (
+        <>
+          <Link className={linkLook.plain} to="/statements">{t('nav_statements')}</Link><Link className={linkLook.plain} to="/analysis">{t('nav_analysis')}</Link>
+          <ReportFiles<Analysis>
+            report="dashboard" kinds={['pdf', 'html']} title={t('nav_dashboard')} start={p.start} end={p.end} path={`/analysis?start=${p.start}&end=${p.end}`}
+            names={(d) => !d.blocked && d.partners.length > 0} draw={(d, { names }) => !d.blocked && <DashboardFile d={d} names={names} />}
+          />
+        </>
+      )}
     >
       {(p) => <Period key={p.start + p.end} period={p} />}
     </PeriodPage>
@@ -78,10 +88,47 @@ function Period({ period }: { period: PeriodOption }) {
   return <Load q={q}>{(r) => (r.blocked ? <Blocked unmapped={r.unmapped} /> : <Figures d={r} />)}</Load>
 }
 
-function Figures({ d }: { d: Data }) {
+/** The dashboard on its own: two sheets of paper, or a page with tabs where every ratio opens to how it was made. */
+function DashboardFile({ d, names }: { d: Data; names: boolean }) {
+  const { t, name, date, time, lang } = useI18n()
+  const { company } = useCompany()
+  const html = useInFile() === 'html'
+  const tab = 'text-muted aria-pressed:bg-palm aria-pressed:text-white hover:text-ink cursor-pointer rounded-md px-4 py-1.5 text-sm font-medium'
+  return (
+    <div className={`lying text-ink mx-auto ${html ? 'max-w-[84rem] p-4 lg:p-8' : ''}`}>
+      <header className={`mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 ${html ? 'border-palm rounded-xl border-t-4 bg-white p-5 shadow-card' : 'border-palm border-b-2 pb-4'}`}>
+        <Logo className="h-16 max-w-48" />
+        <div className="flex-1"><h1 className="text-2xl font-semibold">{name(company)}</h1><p className="text-muted">{t('nav_dashboard')} · {t('span', { start: date(d.start), end: date(d.end) })}</p></div>
+        {html && (
+          <div className="bg-paper no-print screen-only flex gap-1 rounded-lg p-1">
+            <button type="button" data-tab="summary" aria-pressed className={tab}>{t('summary')}</button>
+            <button type="button" data-tab="ratios" aria-pressed={false} className={tab}>{t('an_ratios')}</button>
+          </div>
+        )}
+      </header>
+      <div data-page="summary" className="space-y-4"><Figures d={d} names={names} /></div>
+      {html && (
+        <div data-page="ratios" hidden className="space-y-4">
+          <p className="text-muted text-sm">{t('ratios_open')} {t('status_rule')}</p>
+          {d.groups.map((g) => (
+            <Card key={g.key} className="overflow-hidden"><h2 className="text-palm bg-paper/70 border-rule border-b px-5 py-2.5 font-semibold">{g[lang]}</h2>{d.ratios.filter((m) => m.group === g.key).map((m) => <Metric key={m.key} m={m} open={() => {}} />)}</Card>
+          ))}
+        </div>
+      )}
+      <p className="text-muted mt-5 text-center text-xs">{t('made_at', { time: time(new Date().toISOString()) })}</p>
+    </div>
+  )
+}
+
+function Figures({ d, names = true }: { d: Data; names?: boolean }) {
   const { t, lang, date, count, share } = useI18n()
   const [open, setOpen] = useState<Drilled | null>(null)
   const head = (k: string) => d.headline.find((h) => h.key === k)!
+  const inFile = useInFile()
+  // Paper has one width. A page in a browser has no menu beside it, so it turns to columns earlier than the program
+  const grid = inFile === 'pdf' ? { lead: 'grid-cols-4', rest: 'grid-cols-7', two: 'grid-cols-2' }
+    : inFile ? { lead: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4', rest: 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-7', two: 'grid-cols-1 lg:grid-cols-2' }
+      : { lead: 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4', rest: 'grid-cols-2 sm:grid-cols-4 xl:grid-cols-7', two: 'grid-cols-1 xl:grid-cols-2' }
   const points = d.issues.filter((i) => i.severity !== 'info').length
   const now: Series = { name: t('current'), colour: NOW }, past: Series = { name: t('last_year'), colour: PAST }
   const series = d.compared ? [now, past] : [now]
@@ -93,11 +140,11 @@ function Figures({ d }: { d: Data }) {
       <p className="text-muted text-sm">{t('span', { start: date(d.start), end: date(d.end) })}{d.compared && <> · {t('against', { start: date(d.compare_start), end: date(d.compare_end) })}</>} · {t('st_currency', { currency: d.currency })}</p>
       {points > 0 && (
         <Link to="/statements" className="border-warn/20 bg-warn-soft text-warn flex items-center gap-3 rounded-xl border px-4 py-3 text-sm hover:underline">
-          <AlertTriangle className="size-4.5 shrink-0" aria-hidden /><span className="flex-1">{t('draft_points', { count: points })}</span><ArrowLeft className="size-4 ltr:rotate-180" aria-hidden />
+          <AlertTriangle className="size-4.5 shrink-0" aria-hidden /><span className="flex-1">{t(inFile ? 'draft_file' : 'draft_points', { count: points })}</span>{!inFile && <ArrowLeft className="size-4 ltr:rotate-180" aria-hidden />}
         </Link>
       )}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">{LEAD.map((k) => <Lead key={k} h={head(k)} open={setOpen} />)}</div>
-      <Card className="grid grid-cols-2 overflow-hidden sm:grid-cols-4 xl:grid-cols-7">
+      <div className={`grid gap-4 ${grid.lead}`}>{LEAD.map((k) => <Lead key={k} h={head(k)} open={setOpen} />)}</div>
+      <Card className={`grid overflow-hidden ${grid.rest}`}>
         {REST.map((k) => {
           const h = head(k)
           return (
@@ -109,7 +156,7 @@ function Figures({ d }: { d: Data }) {
           )
         })}
       </Card>
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div className={`grid gap-4 ${grid.two}`}>
         <ChartCard title={t('chart_results')} sub={t(d.compared ? 'chart_results_sub' : 'no_comparative_long')} legend={legend} table={table}>
           <Columns labels height={280} series={series} items={results.map((h) => ({ label: h[lang], values: h.values.slice(0, series.length) }))} />
         </ChartCard>
@@ -117,14 +164,14 @@ function Figures({ d }: { d: Data }) {
         <Structure d={d} />
         <Cash d={d} />
       </div>
-      <Trend d={d} />
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      {(!inFile || d.trend.known > 1) && <Trend d={d} />}
+      <div className={`grid gap-4 ${d.partners.length ? grid.two : ''}`}>
         <KeyRatios d={d} />
         {d.partners.length > 0 && <div className="space-y-4">{d.partners.map((p) => (
           <Card key={p.kind} className="p-5">
             <h2 className="font-semibold">{t(`top_${p.kind}`)}</h2>
             <p className="text-muted mt-0.5 text-[13px]">{t('top_share', { top: count(p.top.length), count: p.count, share: share(p.top_share) })}</p>
-            <Ranked rows={p.top.map((x) => ({ name: x.name, amount: x.amount, share: x.share }))} />
+            <Ranked rows={p.top.map((x, i) => ({ name: names ? x.name : t(`one_${p.kind}`, { n: i + 1 }), amount: x.amount, share: x.share }))} />
           </Card>
         ))}</div>}
       </div>
@@ -224,10 +271,11 @@ function Trend({ d }: { d: Data }) {
 }
 
 function KeyRatios({ d }: { d: Data }) {
+  const inFile = useInFile()
   const { t, lang, measure } = useI18n()
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-baseline justify-between px-5 pt-5 pb-3"><h2 className="font-semibold">{t('key_ratios')}</h2><Link className="text-palm text-[13px] hover:underline" to="/analysis">{t('all_ratios')}</Link></div>
+      <div className="flex items-baseline justify-between px-5 pt-5 pb-3"><h2 className="font-semibold">{t('key_ratios')}</h2>{!inFile && <Link className="text-palm text-[13px] hover:underline" to="/analysis">{t('all_ratios')}</Link>}</div>
       <div className="overflow-x-auto">
         <table className="ledger">
           <thead><tr><th>{t('ratio')}</th><th className="amount">{t('current')}</th><th className="amount">{t('last_year')}</th><th>{t('status')}</th></tr></thead>

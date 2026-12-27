@@ -122,6 +122,17 @@ class Company(Base):
     __table_args__ = (CheckConstraint("balance_tolerance >= 0 AND balance_tolerance <= 1", name="tolerance"),)
 
 
+class CompanyBrand(Base):
+    """The logo and colours of a company, for its reports and the program."""
+
+    __tablename__ = "company_brands"
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), primary_key=True)
+    logo: Mapped[bytes | None] = mapped_column(LargeBinary)  # always PNG, made by brand.py
+    primary: Mapped[str | None] = mapped_column(String(7))
+    accent: Mapped[str | None] = mapped_column(String(7))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class Membership(Base):
     __tablename__ = "memberships"
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
