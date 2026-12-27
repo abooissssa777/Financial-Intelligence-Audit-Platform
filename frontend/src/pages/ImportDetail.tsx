@@ -16,8 +16,9 @@ const REPEATED = ['total_row', 'label_row', 'summary_account']
 const FIELD_ORDER = [
   'code', 'code_name', 'name', 'name_ar', 'name_en', 'type', 'group', 'parent_code', 'level', 'opening_debit', 'opening_credit', 'opening_balance',
   'movement_debit', 'movement_credit', 'closing_debit', 'closing_credit', 'closing_balance',
+  'partner', 'balance', 'balance_debit', 'balance_credit',
 ]
-const AMOUNT = /^(opening|movement|closing)_/
+const AMOUNT = /^(opening|movement|closing)_|^balance/
 
 function useIssueText() {
   const { t, coded } = useI18n()
@@ -112,6 +113,7 @@ function Columns({ b, p, initial, done }: { b: Batch; p: Preview; initial: Recor
   const { base } = useCompany()
   const years = useYears()
   const isTb = b.kind === 'trial_balance'
+  const dated = b.kind !== 'chart_of_accounts'
   const [map, setMap] = useState(initial)
   const [period, setPeriod] = useState(b.period_id ?? '')
   const [scope, setScope] = useState(b.movement_scope ?? '')
@@ -120,7 +122,8 @@ function Columns({ b, p, initial, done }: { b: Batch; p: Preview; initial: Recor
   const save = useAction(
     () => api('PUT', `${base}/imports/${b.id}/mapping`, {
       sheet: p.sheet, header_row: p.header_row, header_rows: p.header_rows, mapping: map,
-      ...(isTb && { period_id: period || null, movement_scope: hasMovement ? scope || null : 'ytd', create_missing_accounts: create }),
+      ...(dated && { period_id: period || null }),
+      ...(isTb && { movement_scope: hasMovement ? scope || null : 'ytd', create_missing_accounts: create }),
     }),
     done,
   )
@@ -135,7 +138,7 @@ function Columns({ b, p, initial, done }: { b: Batch; p: Preview; initial: Recor
   return (
     <>
       <Card>
-        <p className="text-muted px-4 pt-4 pb-3 text-sm">{t('map_intro')} {isTb && t('signed_hint')}</p>
+        <p className="text-muted px-4 pt-4 pb-3 text-sm">{t('map_intro')} {dated && t('signed_hint')}</p>
         {!!unclear.length && <div className="px-4 pb-3"><Notice tone="warn">{t('ambiguous')}</Notice></div>}
         <div className="overflow-x-auto">
           <table className="ledger">
@@ -168,11 +171,11 @@ function Columns({ b, p, initial, done }: { b: Batch; p: Preview; initial: Recor
           </table>
         </div>
       </Card>
-      {isTb && (
+      {dated && (
         <Card className="space-y-4 p-4">
           {open?.length === 0 && <Notice tone="warn">{t('no_periods')}</Notice>}
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={t('period_end')}>
+            <Field label={t(isTb ? 'period_end' : 'partners_end')}>
               <Select value={period} onChange={(e) => setPeriod(e.target.value)}>
                 <option value="">{t('choose')}</option>
                 {open?.map((y) => (
@@ -188,7 +191,7 @@ function Columns({ b, p, initial, done }: { b: Batch; p: Preview; initial: Recor
               </Field>
             )}
           </div>
-          <Check label={t('create_missing')} hint={t('create_missing_hint')} checked={create} onChange={(e) => setCreate(e.target.checked)} />
+          {isTb && <Check label={t('create_missing')} hint={t('create_missing_hint')} checked={create} onChange={(e) => setCreate(e.target.checked)} />}
         </Card>
       )}
       <ErrorNotice error={save.error} />
@@ -222,9 +225,14 @@ function Review({ b, remap }: { b: Batch; remap: () => void }) {
   return (
     <>
       {b.status === 'submitted' && <Approval b={b} />}
-      {Object.keys(s.totals).length > 0 && <Card className="pt-1"><TotalsTable totals={s.totals} failed={s.issues.filter((i) => i.code === 'unbalanced').map((i) => i.field)} /></Card>}
+      {s.totals.closing && b.kind.endsWith('_balances') && (
+        <Card className="flex flex-wrap gap-x-10 gap-y-2 px-4 py-3 text-sm">
+          {([['debit_balances', s.totals.closing.debit], ['credit_balances', s.totals.closing.credit], ['net_balance', s.totals.closing.difference]] as const).map(([k, v]) => <span key={k}>{t(k)}: <strong className="tabular-nums">{money(v)}</strong></span>)}
+        </Card>
+      )}
+      {Object.keys(s.totals).length > 0 && b.kind === 'trial_balance' && <Card className="pt-1"><TotalsTable totals={s.totals} failed={s.issues.filter((i) => i.code === 'unbalanced').map((i) => i.field)} /></Card>}
       {s.closing_derived && <Notice>{t('closing_derived')}</Notice>}
-      {s.issues.map((i, n) => <Notice key={n} tone={i.severity === 'error' ? 'bad' : 'warn'}>{text(i)}</Notice>)}
+      {s.issues.map((i, n) => <Notice key={n} tone={i.severity === 'error' ? 'bad' : i.severity === 'info' ? 'info' : 'warn'}>{text(i)}</Notice>)}
       {s.types && Object.keys(s.types).length > 0 && (
         <Card className="flex flex-wrap gap-x-8 gap-y-1 px-4 py-3 text-sm">
           {[...ACCOUNT_TYPES, 'null' as const].map((k) => s.types![k] && <span key={k} className={k === 'null' ? 'text-warn' : ''}>{t(`type_${k}`)}: <strong className="tabular-nums">{count(s.types![k])}</strong></span>)}
@@ -331,7 +339,7 @@ function Approval({ b }: { b: Batch }) {
   const [reason, setReason] = useState('')
   const [back, setBack] = useState(false)
   const changes = b.summary!.row_issue_counts.account_changes ?? 0
-  const needs = b.kind === 'trial_balance' ? !!b.replaces : changes > 0
+  const needs = b.kind === 'chart_of_accounts' ? changes > 0 : !!b.replaces
   const own = company.require_separate_approver && (me.id === b.created_by_id || me.id === b.submitted_by_id)
   const approve = useAction(() => api('POST', `${base}/imports/${b.id}/approve`, { replace, reason: reason || null }))
   if (!canApprove) return <Notice>{t('only_manager')}</Notice>
@@ -340,7 +348,7 @@ function Approval({ b }: { b: Batch }) {
       {own ? <Notice tone="warn">{t('own_import')}</Notice> : <p className="text-sm">{t('approve_intro')}</p>}
       {!own && needs && (
         <>
-          <Check checked={replace} onChange={(e) => setReplace(e.target.checked)} label={b.kind === 'trial_balance' ? t('replace_tb') : t('replace_accounts', { count: changes })} />
+          <Check checked={replace} onChange={(e) => setReplace(e.target.checked)} label={b.kind === 'chart_of_accounts' ? t('replace_accounts', { count: changes }) : t(b.kind === 'trial_balance' ? 'replace_tb' : 'replace_partners')} />
           {replace && <Field label={t('reason')} hint={t('reason_hint')}><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} /></Field>}
         </>
       )}

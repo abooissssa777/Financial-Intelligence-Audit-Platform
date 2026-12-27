@@ -97,7 +97,7 @@ export function TrialBalanceDetail() {
 type Source = Row & { raw: string[]; mapping: Record<string, number>; filename: string; sheet: string; sha256: string }
 
 /** From a posted figure back to the cell it came from. */
-function Trace({ batch, line, onClose }: { batch: string; line: TbLine; onClose: () => void }) {
+export function Trace({ batch, line, onClose }: { batch: string; line: Pick<TbLine, 'code' | 'source_row_id'> & Partial<TbLine>; onClose: () => void }) {
   const { t } = useI18n()
   const q = useResource<Source>(`/imports/${batch}/rows/${line.source_row_id}`)
   return (

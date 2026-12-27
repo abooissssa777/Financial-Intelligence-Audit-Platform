@@ -1,8 +1,8 @@
 # Financial Intelligence & Audit Platform
 
 Bilingual (Arabic and English) platform that turns accounting data into validated, traceable figures.
-**Phase 1 is built**: database, sign-in and roles, Excel/CSV import, chart of accounts and trial balance validation.
-Odoo, account mapping, financial statements, ratios, audit tests and the AI analyst come in later phases.
+**Built**: database, sign-in and roles, Excel/CSV import, chart of accounts and trial balance validation, account mapping
+and financial statements. The Odoo link, ratios, audit tests and the AI analyst come in later phases.
 
 ## On one Windows computer
 
@@ -65,6 +65,23 @@ Every posted amount links back to its file, sheet, row and cell.
 | Internal auditor | read everything, change nothing |
 | Executive | read posted trial balances and the chart of accounts |
 | System administrator | manage companies and users; no access to the books without a company role |
+
+## How the statements are made
+
+1. **Confirm the line of each account** (*Accounts to statements*). A name and section that settle it give a suggestion;
+   nothing is used until a person confirms it, and statements stay closed while an account with a balance has no line.
+2. **Import the customer and supplier balances** (optional): a partner ledger or the template. The total must equal the
+   control account in the trial balance. Customers in credit are then shown with liabilities and suppliers in debit with
+   assets, never offset.
+3. **Choose the period**: year, half, quarter, month or year to date. Flows of a period inside the year are the
+   difference between two year-to-date trial balances, so both must be posted.
+4. **Settle the points listed above the statements**, such as a movement in retained earnings nobody explained. An
+   explanation has a reason and an author, changes presentation only, and is cancelled rather than deleted.
+
+Financial position compares with the previous year end (IAS 34) or, by choice, the same date last year; the others with
+the same period last year. Every figure opens to its accounts and the source row in the file. Cash flows use the indirect
+method and must end at the cash balance. The rules are in `backend/app/engine/statements.py`, the lines in `lines.py`,
+the results in [docs/statements-test-report.md](docs/statements-test-report.md).
 
 ## Layout
 

@@ -5,7 +5,7 @@ import re
 from ..engine import classes
 from ..engine.chart import is_arabic, split_code_name
 from ..engine.numbers import clean_text, fold
-from ..models import ImportKind
+from ..models import PARTNER_KINDS, ImportKind
 
 _GROUP = {
     "opening": ("افتتاح", "اول المده", "سابق", "opening", "beginning", "initial"),
@@ -84,11 +84,14 @@ def suggest(kind: str, titles: list[str], sample: list[list[str]] | None = None)
     if kind == ImportKind.chart_of_accounts:
         return _suggest_chart(names, sample or []), []
 
+    if kind in PARTNER_KINDS:
+        return _suggest_partners(names, sample or []), []
+
     unclear: list[int] = []
     bare: list[int] = []  # columns titled only "Balance"
     for i, n in enumerate(names):
         side = _side(n)
-        if side and _RANGE.search(titles[i]):  # "01/01/2026 - 30/06/2026" above debit and credit
+        if side and _RANGE.search(titles[i]):  # "01/01/2025 - 31/12/2025" above debit and credit
             found.setdefault(f"movement_{side}", i)
             continue
         group = next((g for g, terms in _GROUP.items() if _has(n, terms)), None)
@@ -272,9 +275,37 @@ def _suggest_chart(names: list[str], sample: list[list[str]]) -> dict[str, int]:
     return found
 
 
+_PARTNER = ("العميل", "المورد", "الشريك", "عميل", "مورد", "partner", "customer", "supplier", "vendor", "اسم", "name")
+
+
+def _suggest_partners(names: list[str], sample: list[list[str]]) -> dict[str, int]:
+    found: dict[str, int] = {}
+    if any(r[0].strip() for r in sample) and names and not names[0]:
+        found["partner"] = 0  # Odoo leaves the title of the partner column blank
+    sides: dict[str, int] = {}
+    for i, n in enumerate(names):
+        side, balance = _side(n), _has(n, _GROUP["closing"])
+        if side and balance:
+            found.setdefault(f"balance_{side}", i)
+        elif side and not _has(n, (*_GROUP["opening"], *_GROUP["movement"])):
+            sides.setdefault(side, i)
+        elif balance and not _has(n, _GROUP["opening"]) and "currency" not in n:
+            found.setdefault("balance", i)
+        elif _has(n, _PARTNER) and not _has(n, _CODE):
+            found.setdefault("partner", i)
+    if "balance_debit" in found and "balance_credit" in found:
+        found.pop("balance", None)
+    elif "balance" not in found and len(sides) == 2:  # the only two amounts in the file
+        found |= {f"balance_{s}": i for s, i in sides.items()}
+    return found
+
+
 def likely_sheet(kind: str, sheets):
     """The first sheet whose columns can be read, so a cover page or instructions do not get in the way."""
-    needed = {"code", "code_name"} if kind == ImportKind.chart_of_accounts else {"code"}
+    if kind in PARTNER_KINDS:
+        needed = {"partner"}
+    else:
+        needed = {"code", "code_name"} if kind == ImportKind.chart_of_accounts else {"code"}
     for sheet in sheets:
         at, height = find_header(sheet.rows, kind)
         found, _ = suggest(kind, headers(sheet.rows, at, height), sheet.rows[at - 1 + height :])

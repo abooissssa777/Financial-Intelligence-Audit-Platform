@@ -7,16 +7,17 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import Request
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.orm import Session, undefer
 
 from .. import audit
 from ..config import get_settings
-from ..engine import chart, classes
+from ..engine import chart, classes, partners
 from ..engine import trial_balance as tb
 from ..engine.numbers import clean_text
 from ..errors import fail
 from ..models import (
+    PARTNER_KINDS,
     Account,
     BatchStatus,
     Company,
@@ -25,6 +26,8 @@ from ..models import (
     ImportFile,
     ImportKind,
     ImportRow,
+    PartnerBalance,
+    PartnerBalanceLine,
     TrialBalance,
     TrialBalanceLine,
 )
@@ -34,8 +37,14 @@ from .reader import Sheet, UnreadableFile, read_file
 EDITABLE = (BatchStatus.uploaded, BatchStatus.draft)
 
 
+ENGINES = {
+    ImportKind.trial_balance: tb, ImportKind.chart_of_accounts: chart,
+    ImportKind.customer_balances: partners, ImportKind.supplier_balances: partners,
+}  # fmt: skip
+
+
 def fields_for(kind: str) -> tuple[str, ...]:
-    return tb.FIELDS if kind == ImportKind.trial_balance else chart.FIELDS
+    return ENGINES[kind].FIELDS
 
 
 def get_batch(db: Session, scope: Scope, batch_id: uuid.UUID, *, lock: bool = False) -> ImportBatch:
@@ -95,10 +104,11 @@ def apply_mapping(
     if len(set(mapping.values())) != len(mapping):
         raise fail(422, "mapping_column_twice")
     is_tb = batch.kind == ImportKind.trial_balance
-    problem = (tb if is_tb else chart).check_mapping(set(mapping))
+    dated = batch.kind != ImportKind.chart_of_accounts
+    problem = ENGINES[batch.kind].check_mapping(set(mapping))
     if problem:
         raise fail(422, problem)
-    if is_tb:
+    if dated:
         period = db.scalar(
             select(FiscalPeriod).where(FiscalPeriod.id == period_id, FiscalPeriod.company_id == scope.company.id)
         )
@@ -106,11 +116,11 @@ def apply_mapping(
             raise fail(422, "period_required")
         if period.is_closed:
             raise fail(409, "period_closed")
-        if movement_scope is None:
+        if is_tb and movement_scope is None:
             raise fail(422, "movement_scope_required")
     before = _settings(batch)
     batch.sheet, batch.header_row, batch.header_rows, batch.mapping = sheet, header_row, header_rows, mapping
-    batch.period_id = period_id if is_tb else None
+    batch.period_id = period_id if dated else None
     batch.movement_scope = movement_scope if is_tb else None
     batch.create_missing_accounts = is_tb and create_missing_accounts
     batch.status = BatchStatus.draft
@@ -119,8 +129,8 @@ def apply_mapping(
     db.execute(delete(ImportRow).where(ImportRow.batch_id == batch.id))
     start = header_row - 1 + header_rows
     # Prepared lines of the template that nobody filled in hold a class and a parent but no account
-    told = {c for f, c in mapping.items() if is_tb or f not in ("type", "group", "parent_code", "level")}
-    hints = set() if is_tb else set(mapping.values()) - told
+    told = {c for f, c in mapping.items() if dated or f not in ("type", "group", "parent_code", "level")}
+    hints = set() if dated else set(mapping.values()) - told
     rows = [
         {"id": uuid.uuid4(), "batch_id": batch.id, "row_no": n + 1, "raw": r, "corrections": {}, "issues": []}
         for n, r in enumerate(source.rows)
@@ -194,9 +204,27 @@ def choose(db: Session, request: Request, scope: Scope, batch: ImportBatch, choi
     revalidate(db, scope.company, batch)
 
 
+def _control_balance(db: Session, company: Company, batch: ImportBatch) -> Decimal | None:
+    """What the trial balance of the same date shows for all these partners together, once its accounts are mapped."""
+    return db.scalar(
+        select(func.sum(TrialBalanceLine.closing_debit - TrialBalanceLine.closing_credit))
+        .join(TrialBalance, TrialBalance.id == TrialBalanceLine.trial_balance_id)
+        .join(Account, Account.id == TrialBalanceLine.account_id)
+        .where(
+            TrialBalance.company_id == company.id, TrialBalance.is_active, TrialBalance.period_id == batch.period_id,
+            Account.statement_line == partners.CONTROL_LINE[batch.kind],
+        )
+    )  # fmt: skip
+
+
 def analyse(db: Session, company: Company, batch: ImportBatch, rows: list[ImportRow]):
     """Run the deterministic engine. Returns (lines, row issues, batch issues, totals)."""
     source = [tb.SourceRow(r.row_no, effective(r, batch.mapping), r.raw, r.excluded) for r in rows]
+    if batch.kind in PARTNER_KINDS:
+        return partners.validate(
+            source, set(batch.mapping), batch.kind == ImportKind.customer_balances, company.balance_tolerance,
+            _control_balance(db, company, batch),
+        )  # fmt: skip
     accounts = {a.code: a for a in db.scalars(select(Account).where(Account.company_id == company.id))}
     if batch.kind == ImportKind.chart_of_accounts:
         existing = {c: stored_fields(a) for c, a in accounts.items()}
@@ -327,6 +355,8 @@ def approve(
         raise fail(409, "has_errors", count=batch.summary["errors"])
     if batch.kind == ImportKind.chart_of_accounts:
         _post_accounts(db, request, scope, batch, lines, replace, reason)
+    elif batch.kind in PARTNER_KINDS:
+        _post_partners(db, request, scope, batch, rows, lines, replace, reason)
     else:
         _post_trial_balance(db, request, scope, batch, rows, lines, replace, reason)
     _decide(batch, scope, BatchStatus.posted, reason)
@@ -362,28 +392,67 @@ def _post_accounts(db, request, scope: Scope, batch, lines: list[chart.ChartLine
         )  # fmt: skip
 
 
-def _post_trial_balance(db, request, scope: Scope, batch, rows, lines: list[tb.Line], replace: bool, reason) -> None:
-    cid = scope.company.id
+def _open_period(db: Session, batch: ImportBatch) -> FiscalPeriod:
     period = db.scalar(select(FiscalPeriod).where(FiscalPeriod.id == batch.period_id).with_for_update())
     if period.is_closed:
         raise fail(409, "period_closed")
+    return period
+
+
+def _supersede(db, request, scope: Scope, batch, entity: str, current, replace: bool, reason) -> None:
+    """The earlier version stays readable in full; it only stops being the active one."""
+    if not current:
+        return
+    if not replace:
+        raise fail(409, "replace_required", kind=entity, posted_at=current.posted_at.isoformat())
+    current.is_active = False
+    current.batch.status = BatchStatus.superseded
+    audit.record(
+        db, request, f"{entity}.supersede", entity, current.id, user_id=scope.user.id, company_id=scope.company.id,
+        before={"is_active": True}, after={"is_active": False, "replaced_by_import": str(batch.id)}, reason=reason,
+    )  # fmt: skip
+    db.flush()
+
+
+def active_partners(db: Session, company_id: uuid.UUID, period_id: uuid.UUID, kind: str) -> PartnerBalance | None:
+    return db.scalar(
+        select(PartnerBalance).where(
+            PartnerBalance.company_id == company_id, PartnerBalance.period_id == period_id,
+            PartnerBalance.kind == kind, PartnerBalance.is_active,
+        )
+    )  # fmt: skip
+
+
+def _post_partners(db, request, scope: Scope, batch, rows, lines: list[partners.PartnerLine], replace: bool, reason) -> None:
+    period = _open_period(db, batch)
+    cid = scope.company.id
+    current = active_partners(db, cid, period.id, batch.kind)
+    _supersede(db, request, scope, batch, "partner_balance", current, replace, reason)
+    posted = PartnerBalance(id=uuid.uuid4(), company_id=cid, period_id=period.id, batch_id=batch.id, kind=batch.kind)
+    db.add(posted)
+    db.flush()
+    row_ids = {r.row_no: r.id for r in rows}
+    db.execute(
+        insert(PartnerBalanceLine),
+        [
+            {
+                "id": uuid.uuid4(), "company_id": cid, "partner_balance_id": posted.id, "source_row_id": row_ids[ln.row_no],
+                "name": ln.name, "balance": ln.balance,
+            }
+            for ln in lines
+        ],
+    )  # fmt: skip
+
+
+def _post_trial_balance(db, request, scope: Scope, batch, rows, lines: list[tb.Line], replace: bool, reason) -> None:
+    cid = scope.company.id
+    period = _open_period(db, batch)
     current = db.scalar(
         select(TrialBalance).where(
             TrialBalance.company_id == cid, TrialBalance.period_id == period.id, TrialBalance.is_active
         )
     )
-    if current:
-        if not replace:
-            raise fail(409, "replace_required", kind="trial_balance", posted_at=current.posted_at.isoformat())
-        # The earlier version stays readable in full; it only stops being the active one
-        current.is_active = False
-        current.batch.status = BatchStatus.superseded
-        audit.record(
-            db, request, "trial_balance.supersede", "trial_balance", current.id, user_id=scope.user.id,
-            company_id=cid, before={"is_active": True}, after={"is_active": False, "replaced_by_import": str(batch.id)},
-            reason=reason,
-        )  # fmt: skip
-        db.flush()
+    _supersede(db, request, scope, batch, "trial_balance", current, replace, reason)
     ids = dict(db.execute(select(Account.code, Account.id).where(Account.company_id == cid)).all())
     created = []
     for ln in lines:

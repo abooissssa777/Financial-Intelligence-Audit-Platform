@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, CalendarDays, FileUp, KeyRound, Languages, LayoutDashboard, ListTree, LogOut, Menu, ScrollText, Settings } from 'lucide-react'
+import { BookOpen, CalendarDays, FileSpreadsheet, FileUp, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, ScrollText, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { api, ApiError, type Company, type Me, queryClient } from './api'
@@ -14,6 +14,8 @@ import { Imports } from './pages/Imports'
 import { Login, Password } from './pages/Login'
 import { Overview } from './pages/Overview'
 import { Periods } from './pages/Periods'
+import { StatementLines } from './pages/StatementLines'
+import { Statements } from './pages/Statements'
 import { TrialBalanceDetail, TrialBalances } from './pages/TrialBalances'
 import { Button, Empty, ErrorNotice, Select } from './ui'
 
@@ -57,7 +59,9 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
     company && (['/', t('nav_overview'), LayoutDashboard] as const),
     role && role !== 'executive' && (['/imports', t('nav_imports'), FileUp] as const),
     company && (['/trial-balances', t('nav_tb'), BookOpen] as const),
+    company && (['/statements', t('nav_statements'), FileSpreadsheet] as const),
     company && (['/accounts', t('nav_accounts'), ListTree] as const),
+    role && role !== 'executive' && (['/statement-lines', t('nav_lines'), Link2] as const),
     company && (['/periods', t('nav_periods'), CalendarDays] as const),
     (role === 'financial_manager' || role === 'internal_auditor') && (['/audit-log', t('nav_audit'), ScrollText] as const),
     me.is_system_admin && (['/admin', t('nav_admin'), Settings] as const),
@@ -138,6 +142,8 @@ function CompanyRoutes({ role }: { role: Company['role'] }) {
       <Route path="/trial-balances" element={<TrialBalances />} />
       <Route path="/trial-balances/:id" element={<TrialBalanceDetail />} />
       <Route path="/accounts" element={<Accounts />} />
+      <Route path="/statements" element={<Statements />} />
+      {role !== 'executive' && <Route path="/statement-lines" element={<StatementLines />} />}
       <Route path="/periods" element={<Periods />} />
       {role !== 'executive' && <Route path="/imports" element={<Imports />} />}
       {role !== 'executive' && <Route path="/imports/:id" element={<ImportDetail />} />}

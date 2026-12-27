@@ -22,6 +22,7 @@ from tests.workbooks import trial_balance
 EVIDENCE = ROOT / "evidence"
 EMAIL, PASSWORD = "me@example.com", "a long test password"
 CLOSING = "16,414,743.05"
+NET_PROFIT = "577,234.55"
 
 
 def shot(page, name):
@@ -101,6 +102,50 @@ def work(page):
     import_file(page, "trial_balance", "ميزان المراجعة.xlsx", trial_balance(hierarchy=True))
     check_books(page)
     shot(page, "5-trial-balance")
+    statements(page)
+
+
+# What a person chooses where the program does not guess. The accounts are those of the fictional trial balance.
+LINES = {
+    "1101": "cash", "1102": "cash", "1201": "receivables_gross", "1202": "receivables_allowance", "1301": "inventory_cost",
+    "1401": "prepayments", "1501": "ppe_cost", "1502": "ppe_depreciation", "2101": "trade_payables", "2201": "loans_non_current",
+    "4101": "revenue_gross", "4102": "revenue_deductions", "5101": "cost_of_sales_direct", "5201": "admin_expenses",
+    "5202": "admin_expenses", "5203": "admin_depreciation", "5204": "admin_expenses", "5301": "finance_cost_paid",
+}  # fmt: skip
+
+
+def statements(page):
+    """Confirm where each account is shown, then read the statements and their Excel file."""
+    page.get_by_role("link", name="ربط الحسابات بالقوائم").click()
+    expect(page.locator("main details").first).to_be_visible(timeout=30_000)
+    for closed in page.locator("main details:not([open]) > summary").all()[::-1]:
+        closed.click()
+    for code, line in LINES.items():
+        choice = page.locator(f'select[aria-label^="{code} "]')
+        if choice.input_value() != line:
+            choice.select_option(line)
+    done = page.get_by_text("كل الحسابات التي لها أرصدة مرتبطة")
+    confirm = page.get_by_role("button", name=re.compile(r"^تأكيد \("))
+    for _ in range(40):
+        if done.count():
+            break
+        confirm.first.click()
+        page.wait_for_timeout(500)
+    expect(done).to_be_visible()
+    shot(page, "6-lines")
+    page.get_by_role("link", name="القوائم المالية", exact=True).first.click()
+    total = page.get_by_role("row", name=re.compile("إجمالي الأصول [0-9]")).inner_text().split()[-2:]
+    claims = page.get_by_role("row", name=re.compile("إجمالي حقوق الملكية والالتزامات")).inner_text().split()[-2:]
+    assert total == claims, (total, claims)
+    shot(page, "7-financial-position")
+    page.get_by_role("button", name="الربح أو الخسارة").click()
+    expect(page.get_by_text(NET_PROFIT).last).to_be_visible()
+    shot(page, "8-profit-or-loss")
+    data = page.evaluate(
+        "async (url) => [...new Uint8Array(await (await fetch(url)).arrayBuffer())]",
+        page.get_by_role("link", name="تنزيل Excel").get_attribute("href"),
+    )
+    assert "قائمة المركز المالي" in {r[0] for r in load_workbook(io.BytesIO(bytes(data))).worksheets[0].iter_rows(values_only=True)}
 
 
 def check_books(page):

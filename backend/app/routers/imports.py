@@ -13,7 +13,17 @@ from ..config import get_settings
 from ..db import get_db
 from ..errors import fail
 from ..importing import columns, service, templates
-from ..models import Account, BatchStatus, ImportBatch, ImportFile, ImportKind, ImportRow, TrialBalance, User
+from ..models import (
+    PARTNER_KINDS,
+    Account,
+    BatchStatus,
+    ImportBatch,
+    ImportFile,
+    ImportKind,
+    ImportRow,
+    TrialBalance,
+    User,
+)
 from ..security import Scope, in_company
 
 router = APIRouter(prefix="/api/companies/{company_id}/imports", tags=["imports"])
@@ -60,7 +70,11 @@ def out(db: Session, b: ImportBatch) -> dict:
     ids = {b.created_by, b.submitted_by, b.decided_by} - {None}
     names = dict(db.execute(select(User.id, User.full_name).where(User.id.in_(ids))).all())
     replaces = None
-    if b.kind == ImportKind.trial_balance and b.period_id and b.status in (BatchStatus.draft, BatchStatus.submitted):
+    waiting = b.period_id and b.status in (BatchStatus.draft, BatchStatus.submitted)
+    if waiting and b.kind in PARTNER_KINDS:
+        current = service.active_partners(db, b.company_id, b.period_id, b.kind)
+        replaces = current and current.id
+    elif waiting:
         replaces = db.scalar(
             select(TrialBalance.id).where(
                 TrialBalance.company_id == b.company_id, TrialBalance.period_id == b.period_id, TrialBalance.is_active
@@ -127,6 +141,8 @@ def template(
     """An Excel file to fill in and upload through the same import."""
     if kind == ImportKind.chart_of_accounts:
         name, content = templates.chart_of_accounts(lang)
+    elif kind in PARTNER_KINDS:
+        name, content = templates.partner_balances(lang, kind)
     else:
         accounts = list(db.scalars(select(Account).where(Account.company_id == s.company.id).order_by(Account.code)))
         above = {a.parent_code for a in accounts}

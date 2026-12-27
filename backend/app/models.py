@@ -69,6 +69,11 @@ class AccountType(enum.StrEnum):
 class ImportKind(enum.StrEnum):
     trial_balance = "trial_balance"
     chart_of_accounts = "chart_of_accounts"
+    customer_balances = "customer_balances"
+    supplier_balances = "supplier_balances"
+
+
+PARTNER_KINDS = (ImportKind.customer_balances, ImportKind.supplier_balances)
 
 
 class BatchStatus(enum.StrEnum):
@@ -170,6 +175,8 @@ class Account(Base):
     section: Mapped[str | None] = mapped_column(String(40))
     is_contra: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # reduces its section
     group_name: Mapped[str | None] = mapped_column(String(300))  # the source system's own group, as written there
+    # The statement line a user confirmed for this account (engine/lines.py). NULL stops the statements.
+    statement_line: Mapped[str | None] = mapped_column(String(40))
     parent_code: Mapped[str | None] = mapped_column(String(50))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     source_batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("import_batches.id"))
@@ -294,6 +301,78 @@ class TrialBalanceLine(Base):
             ["company_id", "account_id"], ["accounts.company_id", "accounts.id"], name="fk_tb_lines_account"
         ),
         UniqueConstraint("trial_balance_id", "account_id"),
+    )
+
+
+class PartnerBalance(Base):
+    """Closing balances of all customers, or of all suppliers, at the end of a period."""
+
+    __tablename__ = "partner_balances"
+    id: Mapped[uuid.UUID] = pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"))
+    period_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    batch_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("import_batches.id"), unique=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    posted_at: Mapped[datetime] = now()
+    period: Mapped[FiscalPeriod] = relationship()
+    batch: Mapped[ImportBatch] = relationship()
+    __table_args__ = (
+        ForeignKeyConstraint(["company_id", "period_id"], ["fiscal_periods.company_id", "fiscal_periods.id"], name="fk_partner_balances_period"),
+        UniqueConstraint("company_id", "id"),
+        one_of("kind", PARTNER_KINDS),
+        Index("uq_one_active_partner_balance", "company_id", "period_id", "kind", unique=True, postgresql_where=text("is_active")),
+    )
+
+
+class PartnerBalanceLine(Base):
+    """Posted figures. A database trigger forbids changing or deleting them."""
+
+    __tablename__ = "partner_balance_lines"
+    id: Mapped[uuid.UUID] = pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    partner_balance_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    source_row_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("import_rows.id"))
+    name: Mapped[str] = mapped_column(String(300))
+    balance: Mapped[Decimal] = mapped_column(MONEY)  # debit-positive
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["company_id", "partner_balance_id"], ["partner_balances.company_id", "partner_balances.id"],
+            name="fk_partner_lines_balance",
+        ),
+    )  # fmt: skip
+
+
+class PartnerPlacement(Base):
+    """Where a user chose to show one partner's balance when it is on the opposite side."""
+
+    __tablename__ = "partner_placements"
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(30), primary_key=True)
+    name: Mapped[str] = mapped_column(String(300), primary_key=True)
+    line: Mapped[str] = mapped_column(String(40))
+    __table_args__ = (one_of("kind", PARTNER_KINDS),)
+
+
+class StatementEntry(Base):
+    """A documented decision about presentation. It never changes a posted balance, and is cancelled, not deleted."""
+
+    __tablename__ = "statement_entries"
+    id: Mapped[uuid.UUID] = pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    as_of: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    from_line: Mapped[str | None] = mapped_column(String(40))
+    to_line: Mapped[str | None] = mapped_column(String(40))
+    reason: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = now()
+    cancelled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        one_of("kind", ("reclass", "dividends", "prior_year", "capitalised")),
+        CheckConstraint("(kind = 'reclass') = (from_line IS NOT NULL AND to_line IS NOT NULL)", name="lines"),
     )
 
 

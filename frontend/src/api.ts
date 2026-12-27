@@ -63,7 +63,8 @@ export type Account = {
   section: string | null; is_contra: boolean; group_name: string | null; unclassified: boolean; parent_code: string | null; is_active: boolean
 }
 export type Issue = { code: string; severity: 'error' | 'warning' | 'info'; field: string | null; params: Record<string, unknown> }
-export type Kind = 'trial_balance' | 'chart_of_accounts'
+export type Kind = 'trial_balance' | 'chart_of_accounts' | 'customer_balances' | 'supplier_balances'
+export const IMPORT_KINDS: Kind[] = ['trial_balance', 'chart_of_accounts', 'customer_balances', 'supplier_balances']
 export type Status = 'uploaded' | 'draft' | 'submitted' | 'posted' | 'superseded' | 'cancelled'
 export type Totals = Partial<Record<'opening' | 'movement' | 'closing', { debit: string; credit: string; difference: string }>>
 export type Summary = {
@@ -104,3 +105,31 @@ export type TbLine = {
   opening_debit: string | null; opening_credit: string | null; movement_debit: string | null; movement_credit: string | null
   closing_debit: string; closing_credit: string
 }
+
+export type LineInfo = { code: string; block: string; ar: string; en: string }
+export type MappedAccount = {
+  id: string; code: string; name_ar: string | null; name_en: string | null; type: AccountType | null; section: string | null
+  group_name: string | null; line: string | null; suggested: string | null; used: boolean; differs: boolean
+}
+export type Mapping = { lines: LineInfo[]; accounts: MappedAccount[] }
+export type YearOptions = { year: string; periods: { kind: 'annual' | 'half' | 'quarter' | 'ytd' | 'month'; number: number; start: string; end: string; missing: string[] }[] }
+/** `values` has one amount per column; null means the source cannot support it, which is not zero. */
+export type StatementRow = { key: string; ar: string; en: string; kind: 'heading' | 'line' | 'subtotal' | 'total' | 'warning'; lines: string[]; entries: string[]; values: (string | null)[] }
+type Column = { kind: 'date' | 'period' | 'ytd'; start?: string; end: string }
+export type StatementTable = { columns: Column[]; rows: StatementRow[]; available: boolean[]; no_other?: boolean }
+export type EquityTable = { columns: { key: string; ar: string; en: string }[]; rows: (Omit<StatementRow, 'values'> & { value: string; cells: Record<string, string> })[] }
+export type DetailAccount = {
+  id: string; code: string; name_ar: string | null; name_en: string | null; line: string; values: (string | null)[]; start: string | null
+  batch_id: string | null; source_row_id: string | null; differs: boolean
+}
+export type Entry = {
+  id: string; kind: 'reclass' | 'dividends' | 'prior_year' | 'capitalised'; as_of: string; amount: string; from_line: string | null; to_line: string | null
+  reason: string; created_by?: string; created_at?: string; cancelled_at?: string | null
+}
+type ReportHead = { start: string; end: string; year_start: string; currency: string; compare: 'year_end' | 'last_year'; compare_day: string; final: boolean; issues: Issue[] }
+export type Statements = ReportHead & ({ blocked: true; unmapped: ({ code: string } & Pick<Account, 'name_ar' | 'name_en'>)[] } | {
+  blocked: false
+  statements: Record<'position' | 'profit' | 'comprehensive' | 'cash_flows', StatementTable> & { equity: { columns: Column[]; tables: (EquityTable | null)[] } }
+  accounts: DetailAccount[]; entries: Entry[]
+  partner_splits: { kind: 'customer_balances' | 'supplier_balances'; net: string; moved: { line: string; amount: string }[] }[]
+})

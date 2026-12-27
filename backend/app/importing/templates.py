@@ -240,3 +240,48 @@ def trial_balance(lang: str, accounts: list[tuple[str, str]]) -> tuple[str, byte
     _direct(ws, lang)
     _help(wb, lang, t["tb_help"])
     return t["tb_file"], _save(wb)
+
+
+_PARTNERS = {
+    "ar": {
+        "customer_balances": ("نموذج أرصدة العملاء.xlsx", "أرصدة العملاء", "اسم العميل"),
+        "supplier_balances": ("نموذج أرصدة الموردين.xlsx", "أرصدة الموردين", "اسم المورد"),
+        "head": ("رصيد مدين", "رصيد دائن"),
+        "help": [
+            "اكتب كل اسم في سطر، ورصيده في نهاية الفترة في عمود واحد: مدين أو دائن.",
+            "العميل المدين هو من عليه مبلغ لشركتك، والعميل الدائن هو من دفع أكثر مما عليه.",
+            "المورد الدائن هو من له مبلغ على شركتك، والمورد المدين هو من دفعت له مقدمًا.",
+            "لا تضف سطر إجمالي، فالبرنامج يحسبه ويقارنه بميزان المراجعة.",
+            "بعد التعبئة احفظ الملف، ثم ارفعه من صفحة الاستيراد واختر النوع نفسه.",
+        ],
+    },
+    "en": {
+        "customer_balances": ("Customer balances template.xlsx", "Customer balances", "Customer name"),
+        "supplier_balances": ("Supplier balances template.xlsx", "Supplier balances", "Supplier name"),
+        "head": ("Debit balance", "Credit balance"),
+        "help": [
+            "Write each name on its own line, with its balance at the end of the period in one column: debit or credit.",
+            "A customer with a debit balance owes your company. A credit balance means the customer paid more than was due.",
+            "A supplier with a credit balance is owed by your company. A debit balance means you paid in advance.",
+            "Do not add a total line. The program calculates it and compares it with the trial balance.",
+            "Save the file, then upload it in Imports with the same data type.",
+        ],
+    },
+}  # fmt: skip
+
+
+def partner_balances(lang: str, kind: str) -> tuple[str, bytes]:
+    file, title, name = _PARTNERS[lang][kind]
+    wb = Workbook()
+    ws = _sheet(wb, lang, title, (name, *_PARTNERS[lang]["head"]), (52, 20, 20))
+    ws.freeze_panes = "B2"
+    for _ in range(300):
+        ws.append([None, None, None])
+        n = ws.max_row
+        for c in (1, 2, 3):
+            ws.cell(n, c).border, ws.cell(n, c).font = _LINE, Font(name=_FONT)
+            if c > 1:
+                ws.cell(n, c).number_format = "#,##0.00"
+    _direct(ws, lang)
+    _help(wb, lang, _PARTNERS[lang]["help"])
+    return file, _save(wb)
