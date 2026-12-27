@@ -3,6 +3,7 @@
 python desktop/try_installed.py FinPlatform-Setup.exe
 Figures come from backend/tests/workbooks.py and are fictional. Screenshots go to evidence/."""
 
+import io
 import os
 import re
 import shutil
@@ -11,11 +12,12 @@ import sys
 import time
 from pathlib import Path
 
+from openpyxl import load_workbook
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
-from tests.workbooks import chart, trial_balance
+from tests.workbooks import trial_balance
 
 EVIDENCE = ROOT / "evidence"
 EMAIL, PASSWORD = "me@example.com", "a long test password"
@@ -48,7 +50,7 @@ def import_file(page, kind, name, content):
     page.get_by_role("button", name="استيراد ملف").first.click()
     page.locator("[name=kind]").select_option(kind)
     page.locator("[name=file]").set_input_files({"name": name, "mimeType": "application/octet-stream", "buffer": content})
-    page.get_by_role("button", name="رفع الملف").click()
+    page.get_by_role("button", name="رفع الملف", exact=True).click()
     apply = page.get_by_role("button", name="تطبيق وفحص البيانات")
     expect(apply).to_be_visible(timeout=30_000)
     if kind == "trial_balance":
@@ -56,15 +58,33 @@ def import_file(page, kind, name, content):
         period.select_option(index=12)
         page.locator("label", has_text="الحركة في الملف تغطي").locator("select").select_option("ytd")
     apply.click()
+    if kind == "chart_of_accounts":
+        page.get_by_role("button", name="تأكيد التصنيف").click()
+        expect(page.get_by_text("كل الحسابات مصنفة")).to_be_visible(timeout=30_000)
+        shot(page, "3-classes")
     if kind == "trial_balance":
         page.get_by_role("button", name=re.compile("استبعاد 6")).click()
         page.locator("[name=reason]").fill("إجماليات مكررة")
         page.get_by_role("dialog").get_by_role("button", name=re.compile("استبعاد|حفظ")).click()
         expect(page.get_by_role("dialog")).to_have_count(0)
-        shot(page, "3-review")
+        shot(page, "4-review")
     page.get_by_role("button", name="إرسال للاعتماد").click()
     page.get_by_role("button", name="اعتماد وترحيل").click()
     expect(page.get_by_text("مُرحّل").first).to_be_visible(timeout=30_000)
+
+
+def template(page, kind) -> set:
+    """The first column pair of the Excel template, fetched the way its link does."""
+    data = page.evaluate(
+        """async (kind) => {
+            const me = await (await fetch('/api/auth/me')).json()
+            const r = await fetch(`/api/companies/${me.companies[0].id}/imports/templates/${kind}`)
+            return [...new Uint8Array(await r.arrayBuffer())]
+        }""",
+        kind,
+    )
+    rows = load_workbook(io.BytesIO(bytes(data))).worksheets[0].iter_rows(max_col=2, values_only=True)
+    return {c for r in rows for c in r}
 
 
 def work(page):
@@ -74,10 +94,13 @@ def work(page):
     page.locator("[name=start_date]").fill("2025-01-01")
     page.get_by_role("button", name="حفظ").click()
     expect(page.get_by_role("dialog")).to_have_count(0)
-    import_file(page, "chart_of_accounts", "دليل الحسابات.xlsx", chart())
+    assert "الأصول المتداولة" in template(page, "chart_of_accounts")
+    # The same chart in the old binary format
+    import_file(page, "chart_of_accounts", "شجرة الحسابات.xls", (ROOT / "backend/tests/files/chart.xls").read_bytes())
+    assert "1101" in template(page, "trial_balance")
     import_file(page, "trial_balance", "ميزان المراجعة.xlsx", trial_balance(hierarchy=True))
     check_books(page)
-    shot(page, "4-trial-balance")
+    shot(page, "5-trial-balance")
 
 
 def check_books(page):

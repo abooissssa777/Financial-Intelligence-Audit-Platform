@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { useLocation, useParams } from 'react-router'
-import { api, type Batch, type Issue, type Preview, type Row } from '../api'
+import { ACCOUNT_TYPES, api, type Batch, type Issue, type Preview, type Row } from '../api'
 import { useCompany, useResource, useYears } from '../company'
 import { useI18n } from '../i18n'
 import type { Key } from '../messages'
@@ -10,10 +10,11 @@ import { TotalsTable } from '../TotalsTable'
 import {
   Badge, Button, Card, Check, ErrorNotice, Field, FormModal, Input, Load, Notice, Page, Pager, ReasonField, Select, StatusBadge, Tabs, useAction,
 } from '../ui'
+import { Classify } from './Classify'
 
 const REPEATED = ['total_row', 'label_row', 'summary_account']
 const FIELD_ORDER = [
-  'code', 'name', 'name_ar', 'name_en', 'type', 'parent_code', 'opening_debit', 'opening_credit', 'opening_balance',
+  'code', 'code_name', 'name', 'name_ar', 'name_en', 'type', 'group', 'parent_code', 'level', 'opening_debit', 'opening_credit', 'opening_balance',
   'movement_debit', 'movement_credit', 'closing_debit', 'closing_credit', 'closing_balance',
 ]
 const AMOUNT = /^(opening|movement|closing)_/
@@ -91,7 +92,7 @@ function Mapping({ b, done }: { b: Batch; done: () => void }) {
               </Field>
               <Field label={t('header_rows')}>
                 <Select value={p.header_rows} onChange={(e) => setView({ sheet: p.sheet, header_row: p.header_row, header_rows: +e.target.value })}>
-                  <option value={1}>{t('one_row')}</option><option value={2}>{t('two_rows')}</option>
+                  <option value={0}>{t('no_header')}</option><option value={1}>{t('one_row')}</option><option value={2}>{t('two_rows')}</option><option value={3}>{t('three_rows')}</option>
                 </Select>
               </Field>
             </Card>
@@ -224,6 +225,12 @@ function Review({ b, remap }: { b: Batch; remap: () => void }) {
       {Object.keys(s.totals).length > 0 && <Card className="pt-1"><TotalsTable totals={s.totals} failed={s.issues.filter((i) => i.code === 'unbalanced').map((i) => i.field)} /></Card>}
       {s.closing_derived && <Notice>{t('closing_derived')}</Notice>}
       {s.issues.map((i, n) => <Notice key={n} tone={i.severity === 'error' ? 'bad' : 'warn'}>{text(i)}</Notice>)}
+      {s.types && Object.keys(s.types).length > 0 && (
+        <Card className="flex flex-wrap gap-x-8 gap-y-1 px-4 py-3 text-sm">
+          {[...ACCOUNT_TYPES, 'null' as const].map((k) => s.types![k] && <span key={k} className={k === 'null' ? 'text-warn' : ''}>{t(`type_${k}`)}: <strong className="tabular-nums">{count(s.types![k])}</strong></span>)}
+        </Card>
+      )}
+      {editable && b.kind === 'chart_of_accounts' && <Classify b={b} />}
       {editable && repeated > 0 && (
         <Notice tone="warn">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -257,7 +264,7 @@ function Review({ b, remap }: { b: Batch; remap: () => void }) {
                         ))}
                         <td className="min-w-52">
                           {r.excluded && <><Badge>{t('excluded')}</Badge> <span className="text-xs">{r.exclusion_reason}</span></>}
-                          {r.issues.map((i, n) => <p key={n} className={i.severity === 'error' ? 'text-bad' : 'text-warn'}>{text(i)}</p>)}
+                          {r.issues.map((i, n) => <p key={n} className={{ error: 'text-bad', warning: 'text-warn', info: 'text-muted' }[i.severity]}>{text(i)}</p>)}
                         </td>
                         {editable && (
                           <td className="whitespace-nowrap">

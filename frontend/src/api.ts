@@ -42,6 +42,14 @@ export const queryClient = new QueryClient({
 export type Role = 'accountant' | 'financial_manager' | 'internal_auditor' | 'executive'
 export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense'
 export const ACCOUNT_TYPES: AccountType[] = ['asset', 'liability', 'equity', 'income', 'expense']
+/** A type, or the part of a statement inside it. "_contra" marks an account that reduces that part. */
+export const CLASSES: Record<AccountType, string[]> = {
+  asset: ['asset_current', 'asset_current_contra', 'asset_non_current', 'asset_non_current_contra'],
+  liability: ['liability_current', 'liability_non_current'],
+  equity: ['equity'],
+  income: ['income_revenue', 'income_revenue_contra', 'income_other'],
+  expense: ['expense_cost_of_sales', 'expense_selling', 'expense_admin', 'expense_finance', 'expense_zakat_tax', 'expense_other'],
+}
 export const ROLES: Role[] = ['accountant', 'financial_manager', 'internal_auditor', 'executive']
 export type Named = { name_ar: string; name_en: string }
 export type Company = Named & { id: string; code: string; currency: string; require_separate_approver: boolean; role: Role }
@@ -52,15 +60,21 @@ export type Period = { id: string; number: number; start_date: string; end_date:
 export type FiscalYear = { id: string; name: string; start_date: string; end_date: string; periods: Period[] }
 export type Account = {
   id: string; code: string; name_ar: string | null; name_en: string | null; type: AccountType | null
-  parent_code: string | null; is_active: boolean
+  section: string | null; is_contra: boolean; group_name: string | null; unclassified: boolean; parent_code: string | null; is_active: boolean
 }
-export type Issue = { code: string; severity: 'error' | 'warning'; field: string | null; params: Record<string, unknown> }
+export type Issue = { code: string; severity: 'error' | 'warning' | 'info'; field: string | null; params: Record<string, unknown> }
 export type Kind = 'trial_balance' | 'chart_of_accounts'
 export type Status = 'uploaded' | 'draft' | 'submitted' | 'posted' | 'superseded' | 'cancelled'
 export type Totals = Partial<Record<'opening' | 'movement' | 'closing', { debit: string; credit: string; difference: string }>>
 export type Summary = {
   rows: number; excluded: number; accounts: number; errors: number; warnings: number; issues: Issue[]
   row_issue_counts: Record<string, number>; totals: Totals; closing_derived: boolean
+  types?: Record<string, number>
+}
+export type OpenAccount = { key: string; code: string; name_ar: string | null; name_en: string | null; suggested: string | null; chosen: string | null }
+export type OpenGroup = {
+  key: string; label: string; type: AccountType | null; count: number; settled: boolean; mixed: boolean
+  chosen: string | null; suggested: string | null; file: string | null; accounts: OpenAccount[]
 }
 export type Batch = {
   id: string; kind: Kind; status: Status; filename: string; sha256: string; sheet: string | null; header_row: number | null

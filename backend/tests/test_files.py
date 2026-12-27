@@ -8,8 +8,8 @@ from .workbooks import chart, save, trial_balance
 
 
 def guess(rows, kind="trial_balance"):
-    header = find_header(rows)
-    return header, *suggest(kind, headers(rows, *header))
+    header = find_header(rows, kind)
+    return header, *suggest(kind, headers(rows, *header), rows[header[0] - 1 + header[1] :])
 
 
 def test_merged_two_row_arabic_header():
@@ -27,9 +27,22 @@ def test_english_and_ambiguous_headers():
     assert guess([["Account Code", "Account Name", "Debit", "Credit"], ["1", "a", "1", ""]]) == (
         (1, 1), {"code": 0, "name": 1, "closing_debit": 2, "closing_credit": 3}, ["closing_debit", "closing_credit"],
     )  # fmt: skip
-    _, m, unclear = guess([["Code", "Account", "Initial Balance", "Debit", "Credit", "End Balance"], ["1", "a", "1", "", "", "1"]])
+    _, m, unclear = guess([["Code", "Account", "Initial Balance", "Debit", "Credit", "End Balance"], ["1", "a", "1", "2", "2", "1"]])
     assert m == {"code": 0, "name": 1, "opening_balance": 2, "movement_debit": 3, "movement_credit": 4, "closing_balance": 5}
     assert unclear == ["movement_debit", "movement_credit"]
+
+
+def test_odoo_header_with_a_blank_row_and_two_balance_columns():
+    rows = [
+        ["", "", "Initial Balance", "01/01/2026 - 30/06/2026", "", "End Balance", ""], [""] * 7,
+        ["Code", "Account Name", "Balance", "Debit", "Credit", "Balance", "Annotations"],
+        ["1101", "Till", "5", "3", "2", "6", ""], ["", "Total", "0", "3", "3", "0", ""],
+    ]  # fmt: skip
+    wanted = {"code": 0, "name": 1, "opening_balance": 2, "movement_debit": 3, "movement_credit": 4, "closing_balance": 5}
+    assert guess(rows) == ((1, 3), wanted, [])
+    # without the upper row nothing says which balance is which: the order is assumed and the user is asked
+    _, m, unclear = guess(rows[2:])
+    assert m == wanted and {"opening_balance", "closing_balance"} <= set(unclear)
 
 
 def test_chart_header():
@@ -54,7 +67,7 @@ def test_csv_encodings(encoding):
 @pytest.mark.parametrize(
     "name,content,code",
     [
-        ("a.xls", b"x", "old_excel_format"), ("a.pdf", b"x", "file_type_unsupported"), ("a.xlsx", b"nope", "file_unreadable"),
+        ("a.xls", b"\xd0\xcf\x11\xe0 broken", "file_unreadable"), ("a.pdf", b"x", "file_type_unsupported"), ("a.xlsx", b"nope", "file_unreadable"),
         ("a.csv", b"\n\n", "file_empty"), ("a.csv", b"a\x00\x01", "file_unreadable"), ("a.csv", b"a,b\n" * 200, "too_many_rows"),
     ],
 )  # fmt: skip

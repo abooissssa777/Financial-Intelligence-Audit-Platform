@@ -6,17 +6,17 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import audit
 from ..db import get_db
 from ..engine.chart import in_cycle
+from ..engine.classes import Class, parse
 from ..engine.numbers import money
 from ..errors import fail
 from ..models import (
     Account,
-    AccountType,
     AuditLog,
     BatchStatus,
     FiscalPeriod,
@@ -45,7 +45,7 @@ class AccountIn(BaseModel):
     code: str = Field(min_length=1, max_length=50)
     name_ar: str | None = Field(None, max_length=300)
     name_en: str | None = Field(None, max_length=300)
-    type: AccountType | None = None
+    class_: str | None = Field(None, alias="class")
     parent_code: str | None = Field(None, max_length=50)
 
 
@@ -58,17 +58,23 @@ class AccountPatch(BaseModel):
 
 class ClassifyIn(BaseModel):
     account_ids: list[uuid.UUID] = Field(min_length=1, max_length=5000)
-    type: AccountType
+    class_: str = Field(alias="class")
 
 
 def period_out(p: FiscalPeriod) -> dict:
     return {"id": p.id, "number": p.number, "start_date": p.start_date, "end_date": p.end_date, "is_closed": p.is_closed}
 
 
+def _class(key: str) -> Class:
+    if not (c := parse(key)):
+        raise fail(422, "class_invalid")
+    return c
+
+
 def account_out(a: Account) -> dict:
     return {
-        "id": a.id, "code": a.code, "name_ar": a.name_ar, "name_en": a.name_en, "type": a.type,
-        "parent_code": a.parent_code, "is_active": a.is_active,
+        "id": a.id, "code": a.code, "name_ar": a.name_ar, "name_en": a.name_en, "type": a.type, "section": a.section,
+        "is_contra": a.is_contra, "group_name": a.group_name, "parent_code": a.parent_code, "is_active": a.is_active,
     }  # fmt: skip
 
 
@@ -138,10 +144,9 @@ def set_period(
 
 @router.get("/accounts")
 def accounts(s: Scope = Depends(in_company("read")), db: Session = Depends(get_db)):
-    return [
-        account_out(a)
-        for a in db.scalars(select(Account).where(Account.company_id == s.company.id).order_by(Account.code))
-    ]
+    rows = list(db.scalars(select(Account).where(Account.company_id == s.company.id).order_by(Account.code)))
+    above = {a.parent_code for a in rows}
+    return [account_out(a) | {"unclassified": not Class(a.type, a.section).complete and a.code not in above} for a in rows]
 
 
 def _check_parent(db: Session, s: Scope, code: str, parent: str | None) -> None:
@@ -161,6 +166,8 @@ def add_account(
     body: AccountIn, request: Request, s: Scope = Depends(in_company("prepare")), db: Session = Depends(get_db)
 ):
     data = {k: (v.strip() or None) if isinstance(v, str) else v for k, v in body.model_dump().items()}
+    c = _class(key) if (key := data.pop("class_")) else Class()
+    data |= {"type": c.type, "section": c.section, "is_contra": bool(c.contra)}
     if not data["code"] or not (data["name_ar"] or data["name_en"]):
         raise fail(422, "name_required")
     if db.scalar(select(Account.id).where(Account.company_id == s.company.id, Account.code == data["code"])):
@@ -209,14 +216,27 @@ def classify(
     found = list(
         db.scalars(select(Account).where(Account.company_id == s.company.id, Account.id.in_(body.account_ids)))
     )
-    changed = [a for a in found if a.type != body.type]
+    c = _class(body.class_)
+
+    def target(a: Account) -> dict:
+        """Naming only the type keeps a section and an offset mark that still belong to it."""
+        same = a.type == c.type
+        return {
+            "type": c.type,
+            "section": c.section or (a.section if same else None),
+            "is_contra": bool(c.contra) if c.section else same and a.is_contra,
+        }
+
+    now = lambda a: {f: getattr(a, f) for f in ("type", "section", "is_contra")}
+    changed = [a for a in found if now(a) != target(a)]
     if changed:
         audit.record(
             db, request, "account.classify", "account", None, user_id=s.user.id, company_id=s.company.id,
-            before={a.code: a.type for a in changed}, after={a.code: body.type for a in changed},
+            before={a.code: now(a) for a in changed}, after={a.code: target(a) for a in changed},
         )  # fmt: skip
         for a in changed:
-            a.type = body.type
+            for f, v in target(a).items():
+                setattr(a, f, v)
         db.commit()
     return {"changed": len(changed)}
 
@@ -275,6 +295,10 @@ def trial_balance(tb_id: uuid.UUID, s: Scope = Depends(in_company("read")), db: 
 def overview(s: Scope = Depends(in_company("read")), db: Session = Depends(get_db)):
     cid = s.company.id
     count = lambda *where: db.scalar(select(func.count()).select_from(Account).where(Account.company_id == cid, *where))
+    above = select(Account.parent_code).where(Account.company_id == cid, Account.parent_code.is_not(None))
+    open_ = and_(
+        or_(Account.type.is_(None), and_(Account.type != "equity", Account.section.is_(None))), Account.code.not_in(above)
+    )
     latest = db.scalar(
         select(TrialBalance).options(*_TB_LOAD).join(TrialBalance.period)
         .where(TrialBalance.company_id == cid, TrialBalance.is_active).order_by(FiscalPeriod.end_date.desc()).limit(1)
@@ -285,7 +309,7 @@ def overview(s: Scope = Depends(in_company("read")), db: Session = Depends(get_d
         ).all()
     )
     return {
-        "accounts": count(), "unclassified": count(Account.type.is_(None)), "latest": latest and tb_out(latest),
+        "accounts": count(), "unclassified": count(open_), "latest": latest and tb_out(latest),
         "waiting": statuses.get(BatchStatus.submitted, 0),
         "drafts": statuses.get(BatchStatus.draft, 0) + statuses.get(BatchStatus.uploaded, 0),
         "covered_periods": list(

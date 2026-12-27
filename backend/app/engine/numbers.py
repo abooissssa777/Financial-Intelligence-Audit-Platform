@@ -12,6 +12,9 @@ _CURRENCY = re.compile(r"^(?:SAR|SR|ر\.?\s?س\.?|ريال|﷼|\u20c1)\s*|\s*(?:
 _NUMBER = re.compile(r"(?:\d+|\d{1,3}(?:,\d{3})+)?(?:\.\d+)?")
 _INVISIBLE = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
+_MARKS = re.compile("[\u064b-\u0652\u0640]")
+_LETTERS = str.maketrans("أإآةى", "اااهي")
+
 
 @dataclass(frozen=True)
 class Amount:
@@ -22,6 +25,12 @@ class Amount:
 
 def clean_text(raw: str | None) -> str:
     return " ".join(_INVISIBLE.sub("", raw or "").replace("\u00a0", " ").split())
+
+
+def fold(text: str | None) -> str:
+    """Wording reduced to what matters when comparing: no marks, one form of each letter, no punctuation."""
+    s = _MARKS.sub("", clean_text(text)).lower().translate(_LETTERS)
+    return " ".join(re.sub(r"[_\-–—/.,&()\[\]*'’:]+", " ", s).split())
 
 
 def parse_amount(raw: str | None) -> Amount:

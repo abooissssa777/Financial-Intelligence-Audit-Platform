@@ -1,3 +1,4 @@
+import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, type Batch, type BatchItem, type Kind } from '../api'
@@ -43,11 +44,11 @@ export function Imports() {
   )
 }
 
-function UploadModal({ onClose }: { onClose: () => void }) {
+export function UploadModal({ onClose, start = 'trial_balance' }: { onClose: () => void; start?: Kind }) {
   const { t } = useI18n()
   const { base } = useCompany()
   const navigate = useNavigate()
-  const [kind, setKind] = useState<Kind>('trial_balance')
+  const [kind, setKind] = useState<Kind>(start)
   return (
     <FormModal
       title={t('new_import')} submit={t('upload')} onClose={onClose}
@@ -62,7 +63,25 @@ function UploadModal({ onClose }: { onClose: () => void }) {
           <option value="chart_of_accounts">{t('kind_chart_of_accounts')}</option>
         </Select>
       </Field>
-      <Field label={t('choose_file')} hint={t('file_hint')}><Input name="file" type="file" required accept=".xlsx,.xlsm,.csv" /></Field>
+      <Field label={t('choose_file')} hint={`${t('file_hint')}${kind === 'chart_of_accounts' ? `. ${t('chart_any')}` : ''}`}>
+        <Input name="file" type="file" required accept=".xlsx,.xlsm,.xls,.csv,.txt,.tsv,.xml,.html,.htm" />
+      </Field>
+      <div className="bg-palm-soft space-y-2 rounded-md px-4 py-3 text-sm">
+        <p className="font-medium">{t('template_title')}</p>
+        <p>{t(kind === 'chart_of_accounts' ? 'template_chart' : 'template_tb')}</p>
+        <TemplateLink kind={kind} />
+      </div>
     </FormModal>
+  )
+}
+
+/** An Excel file to fill in, for the import of the same kind. */
+export function TemplateLink({ kind }: { kind: Kind }) {
+  const { t, lang } = useI18n()
+  const { base } = useCompany()
+  return (
+    <a className="border-rule hover:bg-paper text-ink inline-flex items-center gap-2 rounded-md border bg-white px-4 py-2 text-sm font-medium" href={`/api${base}/imports/templates/${kind}?lang=${lang}`}>
+      <Download className="size-4" />{t('template')}
+    </a>
   )
 }

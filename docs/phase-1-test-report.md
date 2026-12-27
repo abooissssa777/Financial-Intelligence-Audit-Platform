@@ -41,6 +41,6 @@ A 20,000-account file: upload 1.6 s, mapping and validation 15 s, one correction
 ## Known limits
 
 - Trial balances are taken in the company's base currency only.
-- Old `.xls` files must be saved as `.xlsx` first. PDF is not read.
+- PDF is not read. (Old `.xls` files are read since 1.1.0.)
 - General ledger, budget, ageing and inventory imports are not built yet.
 - Encryption at rest and scheduled backups depend on where it is hosted.

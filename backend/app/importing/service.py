@@ -2,6 +2,7 @@
 
 import hashlib
 import uuid
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session, undefer
 
 from .. import audit
 from ..config import get_settings
-from ..engine import chart
+from ..engine import chart, classes
 from ..engine import trial_balance as tb
 from ..engine.numbers import clean_text
 from ..errors import fail
@@ -113,13 +114,17 @@ def apply_mapping(
     batch.movement_scope = movement_scope if is_tb else None
     batch.create_missing_accounts = is_tb and create_missing_accounts
     batch.status = BatchStatus.draft
+    batch.choices = {}
     # Remapping restarts from the untouched file. Earlier corrections stay in the audit log.
     db.execute(delete(ImportRow).where(ImportRow.batch_id == batch.id))
     start = header_row - 1 + header_rows
+    # Prepared lines of the template that nobody filled in hold a class and a parent but no account
+    told = {c for f, c in mapping.items() if is_tb or f not in ("type", "group", "parent_code", "level")}
+    hints = set() if is_tb else set(mapping.values()) - told
     rows = [
         {"id": uuid.uuid4(), "batch_id": batch.id, "row_no": n + 1, "raw": r, "corrections": {}, "issues": []}
         for n, r in enumerate(source.rows)
-        if n >= start and any(c.strip() for c in r)
+        if n >= start and any(c.strip() for i, c in enumerate(r) if i not in hints)
     ]
     if rows:
         db.execute(insert(ImportRow), rows)
@@ -165,16 +170,37 @@ def _previous_closing(db: Session, company: Company, batch: ImportBatch) -> dict
     return {c: n for c, _, n in lines}
 
 
+def stored_fields(a: Account) -> dict:
+    return {f: getattr(a, f) for f in chart.STORED}
+
+
+def open_groups(db: Session, company: Company, batch: ImportBatch) -> list[dict]:
+    """Accounts the file does not fully classify, gathered for the user to settle group by group."""
+    if batch.kind != ImportKind.chart_of_accounts or not batch.mapping:
+        return []
+    source = [tb.SourceRow(r.row_no, effective(r, batch.mapping), r.raw, r.excluded) for r in rows_of(db, batch)]
+    accounts = db.scalars(select(Account).where(Account.company_id == company.id))
+    return chart.Chart(source, {a.code: stored_fields(a) for a in accounts}, set(batch.mapping), batch.choices).groups()
+
+
+def choose(db: Session, request: Request, scope: Scope, batch: ImportBatch, choices: dict[str, str | None]) -> None:
+    if batch.kind != ImportKind.chart_of_accounts:
+        raise fail(422, "class_invalid")
+    if any(k[:2] not in ("a:", "v:", "g:", "p:") or (v is not None and not classes.parse(v)) for k, v in choices.items()):
+        raise fail(422, "class_invalid")
+    before = {k: batch.choices.get(k) for k in choices}
+    batch.choices = {k: v for k, v in (batch.choices | choices).items() if v is not None}
+    _log(db, request, scope, "import.classify", batch, before=before, after=choices)
+    revalidate(db, scope.company, batch)
+
+
 def analyse(db: Session, company: Company, batch: ImportBatch, rows: list[ImportRow]):
     """Run the deterministic engine. Returns (lines, row issues, batch issues, totals)."""
     source = [tb.SourceRow(r.row_no, effective(r, batch.mapping), r.raw, r.excluded) for r in rows]
     accounts = {a.code: a for a in db.scalars(select(Account).where(Account.company_id == company.id))}
     if batch.kind == ImportKind.chart_of_accounts:
-        existing = {
-            c: {"name_ar": a.name_ar, "name_en": a.name_en, "type": a.type, "parent_code": a.parent_code}
-            for c, a in accounts.items()
-        }
-        return *chart.validate(source, existing, set(batch.mapping)), {}
+        existing = {c: stored_fields(a) for c, a in accounts.items()}
+        return *chart.validate(source, existing, set(batch.mapping), batch.choices), {}
     result = tb.validate(
         source,
         tb.Context(
@@ -182,6 +208,7 @@ def analyse(db: Session, company: Company, batch: ImportBatch, rows: list[Import
             tolerance=company.balance_tolerance,
             accounts={c: a.type for c, a in accounts.items()},
             group_codes={a.parent_code for a in accounts.values() if a.parent_code},
+            contra_codes={c for c, a in accounts.items() if a.is_contra},
             inactive_codes={c for c, a in accounts.items() if not a.is_active},
             create_missing=batch.create_missing_accounts,
             previous_closing=_previous_closing(db, company, batch),
@@ -216,6 +243,7 @@ def revalidate(db: Session, company: Company, batch: ImportBatch):
         "issues": batch_issues,
         "row_issue_counts": counts,
         "totals": totals,
+        "types": dict(Counter(ln.type or "null" for ln in lines)) if batch.kind == ImportKind.chart_of_accounts else {},
         "closing_derived": any(getattr(ln, "closing_derived", False) for ln in lines),
     }
     db.flush()
@@ -314,11 +342,13 @@ def _post_accounts(db, request, scope: Scope, batch, lines: list[chart.ChartLine
             db.add(
                 Account(
                     company_id=scope.company.id, code=ln.code, name_ar=ln.name_ar, name_en=ln.name_en,
-                    type=ln.type, parent_code=ln.parent_code, source_batch_id=batch.id,
+                    type=ln.type, section=ln.section, is_contra=bool(ln.is_contra),
+                    group_name=ln.group_name, parent_code=ln.parent_code,
+                    source_batch_id=batch.id,
                 )  # fmt: skip
             )
             continue
-        old = {"name_ar": a.name_ar, "name_en": a.name_en, "type": a.type, "parent_code": a.parent_code}
+        old = stored_fields(a)
         if new := chart.changes(ln, old):
             diffs[ln.code] = ({f: old[f] for f in new}, new)
     if diffs and not replace:

@@ -166,6 +166,10 @@ class Account(Base):
     name_en: Mapped[str | None] = mapped_column(String(300))
     # NULL means "not classified": it is never guessed, a user has to confirm it.
     type: Mapped[str | None] = mapped_column(String(20))
+    # The part of the statement inside the type, such as current assets. NULL until known or confirmed.
+    section: Mapped[str | None] = mapped_column(String(40))
+    is_contra: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # reduces its section
+    group_name: Mapped[str | None] = mapped_column(String(300))  # the source system's own group, as written there
     parent_code: Mapped[str | None] = mapped_column(String(50))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     source_batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("import_batches.id"))
@@ -174,6 +178,7 @@ class Account(Base):
         UniqueConstraint("company_id", "code"),
         UniqueConstraint("company_id", "id", name="uq_accounts_company_id_id"),
         one_of("type", AccountType),
+        CheckConstraint("section IS NULL OR (type IS NOT NULL AND starts_with(section, type || '_'))", name="section"),
         CheckConstraint("name_ar IS NOT NULL OR name_en IS NOT NULL", name="has_name"),
     )
 
@@ -206,6 +211,7 @@ class ImportBatch(Base):
     period_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     movement_scope: Mapped[str | None] = mapped_column(String(10))
     create_missing_accounts: Mapped[bool] = mapped_column(Boolean, default=False)
+    choices: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # classes the user confirmed
     summary: Mapped[dict | None] = mapped_column(JSONB)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = now()

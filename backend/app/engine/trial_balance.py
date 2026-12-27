@@ -54,6 +54,7 @@ class Context:
     tolerance: Decimal
     accounts: dict[str, str | None] = field(default_factory=dict)  # code -> type
     group_codes: set[str] = field(default_factory=set)  # accounts that have children
+    contra_codes: set[str] = field(default_factory=set)  # accounts that normally sit on the opposite side
     inactive_codes: set[str] = field(default_factory=set)
     create_missing: bool = False
     previous_closing: dict[str, Decimal] | None = None  # comparable prior balances, net
@@ -192,7 +193,7 @@ def validate(rows: list[SourceRow], ctx: Context) -> Result:
             if code in ctx.accounts:
                 kind = ctx.accounts[code]
                 balance = net(closing)
-                if kind and balance and (balance > 0) != (kind in DEBIT_NORMAL):
+                if kind and balance and (balance > 0) != ((kind in DEBIT_NORMAL) != (code in ctx.contra_codes)):
                     problems.append(
                         issue("unexpected_side", "warning", None, type=kind, balance=money(balance))
                     )

@@ -59,8 +59,8 @@ def test_full_trial_balance_flow(world):
     s = b["summary"]
     assert (s["errors"], s["excluded"], s["accounts"], s["issues"]) == (0, 6, 22, []), s
     assert all(t["difference"] == "0.00" and t["debit"] == t["credit"] for t in s["totals"].values())
-    # contra accounts sit on the unusual side: shown as warnings, never changed
-    assert s["row_issue_counts"]["unexpected_side"] >= 2
+    # the allowance, accumulated depreciation and sales returns offset their sections, so their side is normal
+    assert "unexpected_side" not in s["row_issue_counts"]
 
     w.acc("POST", f"{url}/submit")
     assert code(w.acc("POST", f"{url}/approve", 403, json={})) == "forbidden"
@@ -133,7 +133,7 @@ def test_unknown_accounts_need_a_choice_and_stay_unclassified(world):
     accounts = w.acc("GET", f"{w.path}/accounts")
     assert len(accounts) == 22 and not any(a["type"] for a in accounts)
     ids = [a["id"] for a in accounts if a["code"].startswith("1")]
-    assert w.acc("POST", f"{w.path}/accounts/classify", json={"account_ids": ids, "type": "asset"}) == {"changed": 8}
+    assert w.acc("POST", f"{w.path}/accounts/classify", json={"account_ids": ids, "class": "asset"}) == {"changed": 8}
 
 
 def test_next_year_opening_is_compared_with_last_closing(world):
@@ -152,7 +152,7 @@ def test_chart_changes_need_authorization(world):
     w = world
     post_chart(w)
     b = map_file(w.acc, w.path, upload(w.acc, w.path, chart(change={"B7": "الصندوق الرئيسي"}), "chart_of_accounts"))
-    assert b["summary"]["row_issue_counts"] == {"account_changes": 1}
+    assert b["summary"]["row_issue_counts"] == {"account_changes": 1, "section_missing": 16, "contra": 3}
     url = f"{w.path}/imports/{b['id']}"
     w.acc("POST", f"{url}/submit")
     assert code(w.mgr("POST", f"{url}/approve", 409, json={})) == "replace_required"

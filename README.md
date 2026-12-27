@@ -37,12 +37,24 @@ take database backups (`docker compose exec db pg_dump -U fin -Fc fin > backup.d
 
 ## How a trial balance gets in
 
-1. **Upload** xlsx, xlsm or csv. The file is stored byte for byte with its SHA-256.
+1. **Upload** xlsx, xls, csv, or the web-page and XML files many systems name `.xls`. The file is stored byte for byte with its SHA-256.
 2. **Map columns.** The header is detected and columns are suggested; the user confirms them.
 3. **Review.** The engine reports errors (which block) and warnings (which inform). Corrections and exclusions need a
    reason and never touch the source cell.
 4. **Approve.** A financial manager posts it. Posted figures cannot be edited; replacing a period needs explicit
    authorization and keeps the earlier version.
+
+## How a chart of accounts gets in
+
+The same four steps, with any system's export. Titles and cells are both used to recognise columns; the tree comes from a
+parent code, a parent name, a level column or the numbering itself, and every such reading is shown on its row.
+
+Each account has a type and, except equity, a statement section (current or non-current, cost of sales, selling, administrative, and so
+on), plus a contra mark for accounts that reduce their section. Exact wording in the file is read as it is. Anything less
+is a suggestion that the user confirms for a whole group or for one account; until then the account stays "to classify".
+
+Both imports offer an Excel template to download. The chart template (`importing/templates.py`) carries the main groups
+and sub-groups with empty lines under each; the trial balance template lists the company's own accounts.
 
 Every posted amount links back to its file, sheet, row and cell.
 

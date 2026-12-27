@@ -24,14 +24,22 @@ function build(lang: Lang, arabicDigits: boolean) {
   const show = (name: string, v: unknown): string => {
     if (name === 'fields' && Array.isArray(v)) return v.map((f) => (has(`f_${f}`) ? t(`f_${f}` as Key) : f)).join('، ')
     if (typeof v === 'number') return count.format(v)
+    if (name === 'class') return cls(String(v))
     if (name === 'type' && has(`type_${v}`)) return t(`type_${v}` as Key)
     if (typeof v === 'string' && /^-?\d+\.\d{2,4}$/.test(v) && !['value', 'from', 'to'].includes(name)) return money(v)
     return String(v ?? '')
   }
+  /** Name of a class such as "asset", "asset_current" or "asset_current_contra" */
+  const cls = (key: string): string => {
+    if (has(`c_${key}`)) return t(`c_${key}` as Key)
+    const base = key.replace(/_contra$/, '')
+    const name = has(`c_${base}`) ? t(`c_${base}` as Key) : has(`type_${base}`) ? t(`type_${base}` as Key) : base
+    return base === key ? name : `${name} (${t('contra')})`
+  }
   const t = (key: Key, params?: Params): string =>
     messages[lang][key].replace(/\{(\w+)\}/g, (_, p: string) => show(p, params?.[p]))
   return {
-    lang, t, money, count: (n: number) => count.format(n),
+    lang, t, cls, money, count: (n: number) => count.format(n),
     date: (d: string) => greg.format(new Date(d)),
     hijri: (d: string) => hijri.format(new Date(d)),
     time: (d: string) => stamp.format(new Date(d)),

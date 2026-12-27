@@ -1,5 +1,5 @@
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
@@ -12,8 +12,8 @@ from .. import audit
 from ..config import get_settings
 from ..db import get_db
 from ..errors import fail
-from ..importing import columns, service
-from ..models import BatchStatus, ImportBatch, ImportFile, ImportKind, ImportRow, TrialBalance, User
+from ..importing import columns, service, templates
+from ..models import Account, BatchStatus, ImportBatch, ImportFile, ImportKind, ImportRow, TrialBalance, User
 from ..security import Scope, in_company
 
 router = APIRouter(prefix="/api/companies/{company_id}/imports", tags=["imports"])
@@ -23,7 +23,7 @@ Reason = Field(min_length=3, max_length=500)
 class MappingIn(BaseModel):
     sheet: str
     header_row: int = Field(ge=1)
-    header_rows: int = Field(1, ge=1, le=2)
+    header_rows: int = Field(1, ge=0, le=3)
     mapping: dict[str, int]
     period_id: uuid.UUID | None = None
     movement_scope: Literal["month", "ytd"] | None = None
@@ -41,6 +41,10 @@ class ExcludeIn(BaseModel):
     issue_codes: list[Literal["total_row", "label_row", "summary_account"]] = []
     excluded: bool
     reason: str = Reason
+
+
+class ChoicesIn(BaseModel):
+    choices: dict[Annotated[str, Field(max_length=400)], str | None] = Field(min_length=1, max_length=5000)
 
 
 class ReasonIn(BaseModel):
@@ -115,6 +119,29 @@ async def upload(
     return await run_in_threadpool(work)
 
 
+@router.get("/templates/{kind}")
+def template(
+    kind: ImportKind, lang: Literal["ar", "en"] = "ar", s: Scope = Depends(in_company("prepare")),
+    db: Session = Depends(get_db),
+):  # fmt: skip
+    """An Excel file to fill in and upload through the same import."""
+    if kind == ImportKind.chart_of_accounts:
+        name, content = templates.chart_of_accounts(lang)
+    else:
+        accounts = list(db.scalars(select(Account).where(Account.company_id == s.company.id).order_by(Account.code)))
+        above = {a.parent_code for a in accounts}
+        rows = [
+            (a.code, (a.name_ar or a.name_en) if lang == "ar" else (a.name_en or a.name_ar))
+            for a in accounts if a.is_active and a.code not in above
+        ]  # fmt: skip
+        name, content = templates.trial_balance(lang, rows)
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}"},
+    )
+
+
 @router.get("/{batch_id}")
 def read(batch_id: uuid.UUID, s: Scope = Depends(in_company("read_imports")), db: Session = Depends(get_db)):
     return out(db, service.get_batch(db, s, batch_id))
@@ -123,18 +150,18 @@ def read(batch_id: uuid.UUID, s: Scope = Depends(in_company("read_imports")), db
 @router.get("/{batch_id}/preview")
 def preview(
     batch_id: uuid.UUID, s: Scope = Depends(in_company("read_imports")), db: Session = Depends(get_db),
-    sheet: str | None = None, header_row: int | None = Query(None, ge=1), header_rows: int = Query(1, ge=1, le=2),
+    sheet: str | None = None, header_row: int | None = Query(None, ge=1), header_rows: int = Query(1, ge=0, le=3),
 ):  # fmt: skip
     """Raw cells of a sheet with a suggested header and column mapping."""
     batch = service.get_batch(db, s, batch_id)
     sheets = service.sheets_of(db, batch)
-    chosen = next((x for x in sheets if x.name == sheet), None) if sheet else sheets[0]
+    chosen = next((x for x in sheets if x.name == sheet), None) if sheet else columns.likely_sheet(batch.kind, sheets)
     if not chosen or (header_row and header_row > len(chosen.rows)):
         raise fail(422, "sheet_or_header_invalid")
     if header_row is None:
-        header_row, header_rows = columns.find_header(chosen.rows)
+        header_row, header_rows = columns.find_header(chosen.rows, batch.kind)
     titles = columns.headers(chosen.rows, header_row, header_rows)
-    mapping, ambiguous = columns.suggest(batch.kind, titles)
+    mapping, ambiguous = columns.suggest(batch.kind, titles, chosen.rows[header_row - 1 + header_rows :])
     return {
         "sheets": [x.name for x in sheets], "sheet": chosen.name, "header_row": header_row, "header_rows": header_rows,
         "columns": titles, "suggested": mapping, "ambiguous": ambiguous, "rows": chosen.rows[: header_row + header_rows + 12],
@@ -225,6 +252,22 @@ def correct_row(
 ):  # fmt: skip
     batch = service.editable(db, s, batch_id, (BatchStatus.draft,))
     service.correct(db, request, s, batch, row_id, body.field, body.value, body.reason)
+    db.commit()
+    return out(db, batch)
+
+
+@router.get("/{batch_id}/groups")
+def groups(batch_id: uuid.UUID, s: Scope = Depends(in_company("read_imports")), db: Session = Depends(get_db)):
+    return service.open_groups(db, s.company, service.get_batch(db, s, batch_id))
+
+
+@router.put("/{batch_id}/choices")
+def choose(
+    batch_id: uuid.UUID, body: ChoicesIn, request: Request, s: Scope = Depends(in_company("prepare")),
+    db: Session = Depends(get_db),
+):  # fmt: skip
+    batch = service.editable(db, s, batch_id, (BatchStatus.draft,))
+    service.choose(db, request, s, batch, body.choices)
     db.commit()
     return out(db, batch)
 

@@ -7,7 +7,10 @@ import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from html.parser import HTMLParser
 
+import xlrd
+from defusedxml import ElementTree
 from openpyxl import load_workbook
 
 MAX_UNPACKED = 300 * 1024 * 1024
@@ -84,18 +87,136 @@ def _excel(content: bytes, max_rows: int) -> list[Sheet]:
     return sheets
 
 
-def _csv(content: bytes, max_rows: int) -> list[Sheet]:
-    if b"\x00" in content[:4096] and not content.startswith((b"\xff\xfe", b"\xfe\xff")):
-        raise UnreadableFile("file_unreadable")
+def _old_excel(content: bytes, max_rows: int) -> list[Sheet]:
+    """The binary .xls that many local systems still export."""
+    try:
+        book = xlrd.open_workbook(file_contents=content, formatting_info=True, logfile=io.StringIO())
+    except Exception as e:
+        raise UnreadableFile("file_unreadable") from e
+    sheets = []
+    for ws in book.sheets():
+        if ws.nrows > max_rows + 50:
+            raise UnreadableFile("too_many_rows", max=max_rows)
+        rows = []
+        for r in range(ws.nrows):
+            out = []
+            for cell in ws.row(r)[:MAX_COLUMNS]:
+                if cell.ctype == xlrd.XL_CELL_DATE:
+                    try:
+                        out.append(cell_text(xlrd.xldate_as_datetime(cell.value, book.datemode)))
+                    except (ValueError, OverflowError):
+                        out.append(cell_text(cell.value))
+                elif cell.ctype == xlrd.XL_CELL_NUMBER:
+                    form = book.format_map.get(book.xf_list[cell.xf_index].format_key)
+                    out.append(cell_text(cell.value, form.format_str if form else "General"))
+                elif cell.ctype == xlrd.XL_CELL_BOOLEAN:
+                    out.append(cell_text(bool(cell.value)))
+                elif cell.ctype == xlrd.XL_CELL_ERROR:
+                    out.append(xlrd.error_text_from_code.get(cell.value, "#ERROR"))
+                else:
+                    out.append(str(cell.value))
+            rows.append(out)
+        if rows := _trim(rows):
+            sheets.append(Sheet(ws.name, rows))
+    return sheets
+
+
+class _Tables(HTMLParser):
+    """Rows of every table in a web page. Reports saved "as Excel" are often this under an .xls name."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[str]] = []
+        self.cell: list[str] | None = None
+        self.span, self.hidden = 1, 0
+
+    def _end_cell(self):
+        if self.cell is not None:
+            if not self.rows:
+                self.rows.append([])
+            self.rows[-1] += ["".join(self.cell).strip(), *[""] * (self.span - 1)]
+        self.cell = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("style", "script", "head"):
+            self.hidden += 1
+        elif tag == "tr":
+            self._end_cell()
+            self.rows.append([])
+        elif tag in ("td", "th"):
+            self._end_cell()
+            span = dict(attrs).get("colspan") or "1"
+            self.cell, self.span = [], min(int(span), MAX_COLUMNS) if span.isdigit() and int(span) else 1
+        elif tag == "br" and self.cell is not None:
+            self.cell.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script", "head"):
+            self.hidden = max(0, self.hidden - 1)
+        elif tag in ("td", "th", "tr", "table"):
+            self._end_cell()
+
+    def handle_data(self, data):
+        if self.cell is not None and not self.hidden:
+            self.cell.append(data)
+
+
+def _web_page(text: str, max_rows: int) -> list[Sheet]:
+    page = _Tables()
+    page.feed(text)
+    page.close()
+    page._end_cell()
+    rows = _trim([r[:MAX_COLUMNS] for r in page.rows if r])
+    if len(rows) > max_rows + 50:
+        raise UnreadableFile("too_many_rows", max=max_rows)
+    return [Sheet("1", rows)] if rows else []
+
+
+def _xml_excel(content: bytes, max_rows: int) -> list[Sheet]:
+    """The XML form of Excel 2003."""
+    ns = "{urn:schemas-microsoft-com:office:spreadsheet}"
+    try:
+        root = ElementTree.fromstring(content)
+    except Exception as e:
+        raise UnreadableFile("file_unreadable") from e
+    sheets = []
+    for n, ws in enumerate(root.iter(f"{ns}Worksheet"), 1):
+        rows: list[list[str]] = []
+        for row in ws.iter(f"{ns}Row"):
+            at = row.get(f"{ns}Index", "")
+            target = int(at) - 1 if at.isdigit() else len(rows)
+            if target > max_rows + 50:
+                raise UnreadableFile("too_many_rows", max=max_rows)
+            rows += [[] for _ in range(target - len(rows))]
+            out: list[str] = []
+            for cell in row.iter(f"{ns}Cell"):
+                at = cell.get(f"{ns}Index", "")
+                if at.isdigit():
+                    out += [""] * (min(int(at), MAX_COLUMNS) - 1 - len(out))
+                data = cell.find(f"{ns}Data")
+                out.append("" if data is None else "".join(data.itertext()))
+                merged = cell.get(f"{ns}MergeAcross", "")
+                out += [""] * (min(int(merged), MAX_COLUMNS) if merged.isdigit() else 0)
+            rows.append(out[:MAX_COLUMNS])
+        if rows := _trim(rows):
+            sheets.append(Sheet(ws.get(f"{ns}Name") or str(n), rows))
+    return sheets
+
+
+def _decode(content: bytes) -> str:
     encodings = ["utf-16"] if content.startswith((b"\xff\xfe", b"\xfe\xff")) else ["utf-8-sig", "cp1256"]
     for encoding in encodings:
         try:
-            text = content.decode(encoding)
-            break
+            return content.decode(encoding)
         except UnicodeDecodeError:
             continue
-    else:
+    raise UnreadableFile("file_unreadable")
+
+
+def _csv(content: bytes, max_rows: int) -> list[Sheet]:
+    if b"\x00" in content[:4096] and not content.startswith((b"\xff\xfe", b"\xfe\xff")):
         raise UnreadableFile("file_unreadable")
+    text = _decode(content)
     sample = text[:20000]
     delimiter = max(",;\t|", key=lambda d: sum(line.count(d) > 0 for line in sample.splitlines()))
     # "," appears inside amounts in ;-separated files, so prefer a stronger separator when present everywhere
@@ -113,15 +234,23 @@ def _csv(content: bytes, max_rows: int) -> list[Sheet]:
 
 
 def read_file(filename: str, content: bytes, max_rows: int = 50_000) -> list[Sheet]:
+    """The content decides how a file is read: systems often give one format the name of another."""
     suffix = filename.lower().rsplit(".", 1)[-1]
-    if suffix in {"xlsx", "xlsm"}:
-        sheets = _excel(content, max_rows)
-    elif suffix == "csv":
-        sheets = _csv(content, max_rows)
-    elif suffix == "xls":
-        raise UnreadableFile("old_excel_format")
-    else:
+    if suffix not in {"xlsx", "xlsm", "xls", "csv", "txt", "tsv", "html", "htm", "xml"}:
         raise UnreadableFile("file_type_unsupported")
+    start = content[:4096].replace(b"\x00", b"").lstrip(b"\xef\xbb\xbf\xff\xfe \t\r\n").lower()
+    if content.startswith(b"PK"):
+        sheets = _excel(content, max_rows)
+    elif content.startswith(b"\xd0\xcf\x11\xe0") or (suffix == "xls" and content[:1] == b"\x09"):
+        sheets = _old_excel(content, max_rows)
+    elif start.startswith(b"<") and b"urn:schemas-microsoft-com:office:spreadsheet" in start and b"<html" not in start:
+        sheets = _xml_excel(content, max_rows)
+    elif start.startswith(b"<"):
+        sheets = _web_page(_decode(content), max_rows)
+    elif suffix in {"xlsx", "xlsm"}:
+        raise UnreadableFile("file_unreadable")
+    else:
+        sheets = _csv(content, max_rows)
     if not sheets:
         raise UnreadableFile("file_empty")
     return sheets

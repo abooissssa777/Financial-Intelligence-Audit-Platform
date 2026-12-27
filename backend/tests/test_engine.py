@@ -150,10 +150,11 @@ def test_chart_never_guesses_types_and_checks_parents():
         return chart.validate([SourceRow(i, dict(zip(f, r, strict=True))) for i, r in enumerate(rows)], existing or {}, set(f))
 
     lines, issues, _ = go([["1", "Assets", "Assets", ""], ["11", "Misc", "Clearing", "1"], ["12", "X", "", "77"], ["13", "Y", "asset", "13"]])
-    assert [ln.type for ln in lines] == ["asset", None, None, "asset"]
-    assert issues[1][0]["code"] == "type_unrecognised"
+    # the second account's own wording is unknown, but the file places it under Assets
+    assert [ln.type for ln in lines] == ["asset", "asset", None, "asset"]
+    assert {i["code"] for i in issues[1]} == {"section_missing", "class_from_parent"}
     assert {i["code"] for i in issues[2]} == {"type_missing", "parent_not_found"}
     assert {i["code"] for i in issues[3]} == {"parent_cycle"}
-    old = {"1": {"name_ar": "أصول", "name_en": "Old", "type": "asset", "parent_code": None}}
+    old = {"1": {"name_ar": "أصول", "name_en": "Old", "type": "asset", "section": None, "is_contra": False, "parent_code": None}}
     _, issues, _ = go([["1", "New", "", ""]], old)
-    assert issues[0] == [{"code": "account_changes", "severity": "warning", "field": None, "params": {"fields": ["name_en"]}}]
+    assert issues[0][-1:] == [{"code": "account_changes", "severity": "warning", "field": None, "params": {"fields": ["name_en"]}}]
