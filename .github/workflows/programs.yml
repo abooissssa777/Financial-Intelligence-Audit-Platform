@@ -67,6 +67,7 @@ jobs:
       matrix:
         include:
           - { runner: macos-26, arch: arm64, name: Apple-M }
+          - { runner: xcode-27, arch: arm64, name: Apple-M-second }  # another pool of machines, for when the first is full
           - { runner: macos-26-intel, arch: x86_64, name: Intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
