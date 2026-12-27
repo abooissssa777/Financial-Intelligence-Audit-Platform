@@ -405,6 +405,8 @@ class Window:
         for name in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
             (home / name).mkdir(parents=True, exist_ok=True)
             env[name] = str(home / name)
+        for name in ("Desktop", "Documents", "Downloads"):  # every real account has them, and the save window opens there
+            (home / "USERPROFILE" / name).mkdir(exist_ok=True)
         self.started = time.monotonic()
         self.process = subprocess.Popen([APP], env=env)
         self.browser = self.error = None
