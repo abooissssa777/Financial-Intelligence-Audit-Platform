@@ -87,8 +87,7 @@ jobs:
       - name: PostgreSQL
         run: |
           curl -fsSL --retry 3 -o build/pg.zip "https://get.enterprisedb.com/postgresql/postgresql-$POSTGRES-osx-binaries.zip"
-          shasum -a 256 build/pg.zip
-          [ ! -f desktop/postgres-mac.sha256 ] || echo "$(cat desktop/postgres-mac.sha256)  build/pg.zip" | shasum -a 256 -c
+          echo "$(cat desktop/postgres-mac.sha256)  build/pg.zip" | shasum -a 256 -c
           unzip -q build/pg.zip -d build/pg
           to=dist/FinPlatform.app/Contents/Resources/pgsql
           mkdir -p $to/bin
