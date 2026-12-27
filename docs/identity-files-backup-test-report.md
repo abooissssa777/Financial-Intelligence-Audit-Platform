@@ -12,3 +12,7 @@ All figures and logos in the repository's tests are fictional.
 | Installed program | `desktop/try_installed.py` on Windows Server in CI: logo, three files through the Windows save window, saving a backup to an Arabic path, restoring it on a first run and restoring a kept copy. |
 
 Not checked: Windows 10 and 11 desktops, and printing on paper.
+
+## Linking page before the first trial balance
+
+Before a trial balance is approved it is not known which accounts carry balances. The page used to hide every account and say that all were linked. It now shows all of them and says that the trial balance is missing (`test_before_the_first_trial_balance_every_account_is_shown`). Confirmed lines are under "Review or change confirmed lines", open when nothing else is waiting.

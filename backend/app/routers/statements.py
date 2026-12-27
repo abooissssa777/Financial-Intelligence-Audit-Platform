@@ -78,8 +78,8 @@ class ReasonIn(BaseModel):
 def statement_lines(s: Scope = Depends(in_company("read")), db: Session = Depends(get_db)):
     """Every account that can carry an amount, with its confirmed line or a suggestion."""
     accounts = list(db.scalars(select(Account).where(Account.company_id == s.company.id).order_by(Account.code)))
-    used = used_accounts(db, s.company.id) or set()
-    return {"lines": line_list(), "accounts": [p | {"used": p["id"] in used} for p in placements(accounts)]}
+    used = used_accounts(db, s.company.id)  # before the first trial balance nobody knows, so every account is shown
+    return {"lines": line_list(), "trial_balance": used is not None, "accounts": [p | {"used": used is None or p["id"] in used} for p in placements(accounts)]}
 
 
 @router.put("/statement-lines")

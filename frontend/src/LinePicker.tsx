@@ -107,7 +107,7 @@ export function LinePicker({ m, canEdit, save, done }: { m: Mapping; canEdit: bo
         canEdit && ready.length > 0 && <Button disabled={save.isPending} onClick={() => confirm(ready)}>{t('lines_confirm', { count: ready.length })}</Button>,
       )}
       {open.length > 0 && card(t('lines_groups'), list(open))}
-      {settled.length > 0 && <Card><details open={!!search}><summary className="cursor-pointer px-4 py-3 font-semibold">{t('lines_settled', { count: settled.reduce((n, r) => n + r.accounts.length, 0) })}</summary>{list(settled)}</details></Card>}
+      {settled.length > 0 && <Card><details open={!!search || !(unclear.length || open.length)}><summary className="cursor-pointer px-4 py-3"><span className="font-semibold">{t('lines_settled', { count: settled.reduce((n, r) => n + r.accounts.length, 0) })}</span>{canEdit && <span className="text-muted block text-sm">{t('lines_settled_hint')}</span>}</summary>{list(settled)}</details></Card>}
     </>
   )
 }

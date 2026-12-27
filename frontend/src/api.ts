@@ -106,7 +106,8 @@ export type MappedAccount = {
   id: string; code: string; name_ar: string | null; name_en: string | null; type: AccountType | null; section: string | null
   group: string; line: string | null; suggested: string | null; used: boolean; differs: boolean
 }
-export type Mapping = { lines: LineInfo[]; accounts: MappedAccount[] }
+/** `trial_balance` is false before the first approved one, when it is not known which accounts carry balances. */
+export type Mapping = { lines: LineInfo[]; accounts: MappedAccount[]; trial_balance?: boolean }
 export type YearOptions = { year: string; periods: { kind: 'annual' | 'half' | 'quarter' | 'ytd' | 'month'; number: number; start: string; end: string; missing: string[] }[] }
 /** `values` has one amount per column; null means the source cannot support it, which is not zero. */
 export type StatementRow = { key: string; ar: string; en: string; kind: 'heading' | 'line' | 'subtotal' | 'total' | 'warning'; lines: string[]; entries: string[]; values: (string | null)[] }

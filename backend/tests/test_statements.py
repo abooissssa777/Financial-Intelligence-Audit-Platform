@@ -316,12 +316,19 @@ def test_statements_wait_for_confirmed_lines(books):
     assert any(e["action"] == "account.map" for e in w.aud("GET", f"{w.path}/audit-log"))
 
 
+def test_before_the_first_trial_balance_every_account_is_shown(world):
+    post_chart(world)
+    r = world.acc("GET", f"{world.path}/statement-lines")
+    assert r["trial_balance"] is False and len(r["accounts"]) == 22 and all(a["used"] for a in r["accounts"])
+
+
 def test_accounts_without_balances_hold_nothing_up(books):
     w = books
     # An account nobody has used, without a type
     w.acc("POST", f"{w.path}/accounts", 201, json={"code": "9999", "name_ar": "حساب غير مستخدم"})
-    [idle] = [a for a in w.acc("GET", f"{w.path}/statement-lines")["accounts"] if a["code"] == "9999"]
-    assert not idle["used"]
+    found = w.acc("GET", f"{w.path}/statement-lines")
+    [idle] = [a for a in found["accounts"] if a["code"] == "9999"]
+    assert found["trial_balance"] and not idle["used"]
     confirm_lines(w, **CHOICES)
     assert w.mgr("GET", f"{w.path}/overview")["unclassified"] == 0 and not report(w.exe, w)["blocked"]
     # Its line also says its type
