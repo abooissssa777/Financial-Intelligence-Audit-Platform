@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit
+from ..audit_file import workbook
 from ..brand import brand_of
 from ..db import get_db
 from ..engine import partners
@@ -30,7 +31,7 @@ from ..models import (
 )
 from ..reporting import OWED_LINES, Books, build, columns, entry_out, placements, used_accounts
 from ..security import Scope, in_company
-from ..statement_file import attachment, workbook
+from ..statement_file import attachment
 
 router = APIRouter(prefix="/api/companies/{company_id}", tags=["statements"])
 Kind = Literal["customer_balances", "supplier_balances"]
@@ -122,9 +123,9 @@ def periods(s: Scope = Depends(in_company("read")), db: Session = Depends(get_db
     return Books(db, s.company).options()
 
 
-def _built(db: Session, s: Scope, start: date, end: date, compare: str) -> tuple[Books, dict]:
+def _built(db: Session, s: Scope, start: date, end: date, compare: str, every_line: bool = False) -> tuple[Books, dict]:
     books = Books(db, s.company)
-    if (report := build(books, start, end, compare)) is None:
+    if (report := build(books, start, end, compare, every_line)) is None:
         raise fail(404, "no_statement_data")
     return books, report
 
@@ -141,7 +142,7 @@ def statements_file(
     s: Scope = Depends(in_company("read")),
     db: Session = Depends(get_db),
 ):  # fmt: skip
-    books, report = _built(db, s, start, end, compare)
+    books, report = _built(db, s, start, end, compare, every_line=True)  # an auditor's adjustment may fill any of them
     if report["blocked"]:
         raise fail(409, "statements_blocked", count=len(report["unmapped"]))
     name, content = workbook(books, columns(books, start, end, compare), report, lang, brand_of(db, s.company.id))

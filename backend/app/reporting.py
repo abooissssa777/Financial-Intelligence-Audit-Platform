@@ -323,6 +323,13 @@ class Columns:
     other_day: date
     year_start: date
 
+    def lines(self, mapping: dict[str, str]) -> set[str]:
+        """Every line that has an account with a balance or a movement in any of them."""
+        periods = [p for p in (self.now, self.before, self.whole) if p]
+        balances = [s.accounts for p in periods for s in (p.start, p.end) if s] + ([self.other.accounts] if self.other else [])
+        moved = [a for p in periods for a, v in (p.movements or {}).items() if any(v)]
+        return {mapping[a] for a in [*(a for x in balances for a, v in x.items() if v), *moved]}
+
 
 def columns(books: Books, start: date, end: date, compare: str) -> Columns | None:
     p = books.period(start, end)
@@ -336,11 +343,12 @@ def columns(books: Books, start: date, end: date, compare: str) -> Columns | Non
     return Columns(p, before, whole, before and before.end, _year_back(end), year_start)
 
 
-def build(books: Books, start: date, end: date, compare: str = "year_end") -> dict | None:
+def build(books: Books, start: date, end: date, compare: str = "year_end", every_line: bool = False) -> dict | None:
     """Every statement for one period with its comparatives, or None when there is no trial balance for its end.
 
     `compare` sets the date beside the financial position: "year_end", the end of the previous year as IAS 34 has it,
     or "last_year", the same date a year earlier. The other statements always compare with the same period last year.
+    `every_line` also shows lines that have accounts and come to nothing.
     """
     c = columns(books, start, end, compare)
     if c is None:
@@ -363,18 +371,19 @@ def build(books: Books, start: date, end: date, compare: str = "year_end") -> di
     period = {"kind": "period", "start": start, "end": end}
     earlier = {"kind": "period", "start": _year_back(start - DAY) + DAY, "end": _year_back(end)}
     flows = [period, earlier]
-    profit = [st.profit_or_loss(p, m), before and st.profit_or_loss(before, m)]
+    keep = c.lines(m) if every_line else ()
+    profit = [st.profit_or_loss(p, m, keep), before and st.profit_or_loss(before, m, keep)]
     profit_columns = list(flows)
     if whole:
-        profit.append(st.profit_or_loss(whole, m))
+        profit.append(st.profit_or_loss(whole, m, keep))
         profit_columns.append({"kind": "ytd", "start": year_start, "end": end})
-    both = lambda f: [f(p, m), before and f(before, m)]
+    both = lambda f: [f(p, m, keep), before and f(before, m, keep)]
     comprehensive = both(st.comprehensive_income)
     has_other = any(r["key"] == "other_comprehensive" and r["value"] for c in comprehensive for r in c or [])
     statements = {
         "position": {
             "columns": [{"kind": "date", "end": end}, {"kind": "date", "end": other_day}],
-            "rows": _merge([st.position(p.end, m), other and st.position(other, m)]),
+            "rows": _merge([st.position(p.end, m, keep), other and st.position(other, m, keep)]),
         },
         "profit": {"columns": profit_columns, "rows": _merge(profit)},
         "comprehensive": {"columns": flows, "rows": _merge(comprehensive), "no_other": not has_other},

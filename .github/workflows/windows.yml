@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: 1.6.0
+  VERSION: 1.7.0
   POSTGRES: 16.16-1
 jobs:
   build:

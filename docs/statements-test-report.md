@@ -51,3 +51,21 @@ All 164 backend tests pass, run on 2026-12-27. Amounts owed, loans and current p
 | Excel detail sheets in both languages: each line's items add up to its figure and agree with the statement | passed |
 | Clearing one company empties every table it has, leaves another company untouched, and restores the write protection | passed |
 | Clearing everything returns to the first run; when the backup fails nothing is cleared | passed |
+
+## Version 1.7.0: the Excel file as an auditor's working file
+
+All 227 backend tests pass, run on 2026-12-27. The company, partner lists and answers in the automated tests are made up. This file replaces the detail
+sheets of 1.5.0.
+
+| Checked | Result |
+| --- | --- |
+| Stored results taken away and the file recalculated by LibreOffice: every formula gives the program's figure, in both languages, with partner lists, answers of every kind and dividends | passed |
+| The same for a quarter, a half year, and a month without the trial balance before it, with both comparative dates | passed |
+| A different auditor's adjustment on each of the 22 accounts: all checks between the statements still agree, and cash moves by the adjustment to cash | passed |
+| Other comprehensive income, a reserve, capitalised profit, and last year's profit not closed yet | passed |
+| Names of statement lines are unique in both languages, as the formulas find accounts by them | passed |
+| A partner name or reason that starts with "=" stays text | passed |
+| Real half-year files, on a local copy that was deleted afterwards: about 4,800 formulas, no difference, all nine checks agree | passed |
+
+Limits: an account's line is changed in the program, not in the file. An adjustment is for the current period only. The file
+has no audit tests, sampling or opinion, and names the notes it cannot fill (such as receivable ageing and the zakat base).

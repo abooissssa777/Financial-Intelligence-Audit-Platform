@@ -148,9 +148,10 @@ def statements(page):
         page.get_by_role("link", name="تنزيل Excel").get_attribute("href"),
     )
     book = load_workbook(io.BytesIO(bytes(data)), data_only=True)
-    assert "قائمة المركز المالي" in {r[0] for r in book.worksheets[0].iter_rows(values_only=True)}
-    checks = [r[5] for name in ("المركز المالي", "التدفقات النقدية") for r in book[f"تفصيل {name}"].iter_rows(values_only=True) if r[5]]
-    assert len(checks) > 20 and set(checks) == {"مطابق للقائمة؟", "مطابق"}, checks
+    first = [r[:4] for r in book.worksheets[0].iter_rows(values_only=True)]
+    checks = [r[3] for r in first if r[3] in ("مطابق", "غير مطابق")]
+    assert len(checks) == 9 and set(checks) == {"مطابق"}, first
+    assert {"ميزان المراجعة", "المركز المالي", "التدفقات النقدية", "إيضاحات المركز المالي"} <= set(book.sheetnames)
 
 
 def answers(page):

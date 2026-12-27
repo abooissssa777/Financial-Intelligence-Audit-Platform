@@ -5,12 +5,15 @@ A figure that the source cannot support is None and is named in `issues`. It is 
 """
 
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from .lines import LINES, POSITION_BLOCKS, face_title
 
 ZERO = Decimal(0)
+Keep = Collection[str]
+NONE: Keep = ()
 TITLES = {
     "non_current_assets": ("الأصول غير المتداولة", "Non-current assets"),
     "current_assets": ("الأصول المتداولة", "Current assets"),
@@ -148,8 +151,8 @@ def due_within_year(s: Snapshot, mapping: dict[str, str], e_id: str, kind: str, 
     return Entry(e_id, "reclass", shown - amount, non_current, current)
 
 
-def position(s: Snapshot, mapping: dict[str, str]) -> list[dict]:
-    """Statement of financial position."""
+def position(s: Snapshot, mapping: dict[str, str], keep: Keep = NONE) -> list[dict]:
+    """Statement of financial position. `keep`, here and below: lines whose rows are shown even when they come to nothing."""
     f = figures(s, mapping)
     rows, totals = [], {}
     for block in POSITION_BLOCKS:
@@ -161,7 +164,7 @@ def position(s: Snapshot, mapping: dict[str, str]) -> list[dict]:
             value = sign * sum((f.position.get(m, ZERO) for m in members), ZERO)
             total += value
             entries = [e.id for e in s.reclasses if e.from_line in members or e.to_line in members]
-            if value or entries or any(f.position.get(m) for m in members):
+            if value or entries or any(f.position.get(m) or m in keep for m in members):
                 rows.append(row(face, face_title(face), value, lines=members, entries=entries, parts=[Part("end", m, sign) for m in members]))
         if block == "equity":
             total += f.profit_ytd
@@ -199,7 +202,7 @@ OPERATING = ("revenue", "cost_of_sales", "selling", "admin", "credit_losses", "o
 BEFORE_ZAKAT = (*OPERATING, "finance_income", "finance_cost")
 
 
-def profit_or_loss(p: Period, mapping: dict[str, str]) -> list[dict] | None:
+def profit_or_loss(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> list[dict] | None:
     r = results(p, mapping)
     if r is None:
         return None
@@ -208,7 +211,7 @@ def profit_or_loss(p: Period, mapping: dict[str, str]) -> list[dict] | None:
     def add(*faces: str) -> None:
         for face in faces:
             members = [x.code for x in LINES.values() if x.face == face]
-            if any(r.get(m) for m in members) or face in ("revenue", "cost_of_sales"):
+            if any(r.get(m) or m in keep for m in members) or face in ("revenue", "cost_of_sales"):
                 rows.append(row(face, face_title(face), _sum(r, face), lines=members, parts=result(*members)))
 
     add("revenue", "cost_of_sales")
@@ -227,7 +230,7 @@ def _change(p: Period, mapping: dict[str, str]) -> dict[str, Decimal]:
     return defaultdict(lambda: ZERO, {k: end.get(k, ZERO) - start.get(k, ZERO) for k in {*end, *start}})
 
 
-def comprehensive_income(p: Period, mapping: dict[str, str]) -> list[dict] | None:
+def comprehensive_income(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> list[dict] | None:
     r = results(p, mapping)
     if r is None or p.start is None:
         return None
@@ -255,7 +258,7 @@ def unexplained_equity(p: Period, mapping: dict[str, str]) -> Decimal:
     return -d["retained_earnings"] - d["statutory_reserve"] - d["other_reserves"] + sum((_entries(p, k) for k in EQUITY_KINDS), ZERO)
 
 
-def changes_in_equity(p: Period, mapping: dict[str, str]) -> dict | None:
+def changes_in_equity(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> dict | None:
     r = results(p, mapping)
     if r is None or p.start is None:
         return None
@@ -285,16 +288,18 @@ def changes_in_equity(p: Period, mapping: dict[str, str]) -> dict | None:
     parts = {
         "opening": balances("start"), "closing": balances("end"), "net_profit": [Part("figure", "net_profit")],
         "other_comprehensive": change("other_comprehensive_reserve"), "partners_change": change("partners_current"),
+        "to_reserve": change("statutory_reserve", "other_reserves"),
         "dividends": [Part("entry", "dividends", -1)], "prior_year": [Part("entry", "prior_year", -1)],
         "capital_change": [*change("capital"), Part("entry", "capitalised", -1)], "unexplained": _UNEXPLAINED,
     }  # fmt: skip
     rows = []
     for key, title, values, kind in moves:
-        if kind in ("line", "warning") and not any(values.values()) and key != "net_profit":
+        moved = any(values.values()) or key == "net_profit" or any(x.key in keep for x in parts.get(key, ()))
+        if kind in ("line", "warning") and not moved:
             continue
         cells = {c: values.get(c, ZERO) for c in EQUITY_COLUMNS}
         rows.append(row(key, title, sum(cells.values(), ZERO), kind, entries=[e.id for e in p.entries if e.kind == key], parts=parts.get(key, ())) | {"cells": cells})
-    columns = [c for c in EQUITY_COLUMNS if any(x["cells"][c] for x in rows)]
+    columns = [c for c in EQUITY_COLUMNS if c in keep or any(x["cells"][c] for x in rows)]
     return {"columns": [{"key": c, "ar": LINES[c].ar, "en": LINES[c].en} for c in columns], "rows": rows}
 
 
@@ -342,7 +347,7 @@ def _terms(p: Period, mapping: dict[str, str], r: dict[str, Decimal]):
     return lambda parts: sum(map(value, parts), ZERO)
 
 
-def cash_flows(p: Period, mapping: dict[str, str]) -> list[dict] | None:
+def cash_flows(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> list[dict] | None:
     """Indirect method. The rows add up to the change in cash because every other balance change is used exactly once.
 
     What was bought, sold or borrowed without cash moves between rows by the user's answers, never the total.
@@ -356,7 +361,7 @@ def cash_flows(p: Period, mapping: dict[str, str]) -> list[dict] | None:
 
     def add(key: str, title: tuple[str, str], parts: list[Part], kind: str = "line", always: bool = False) -> Decimal:
         value = total_of(parts)
-        if value or always:
+        if value or always or any(x.key in keep for x in parts):
             used = {(x.key, x.line) for x in parts if x.source == "entry"}
             entries = [e.id for e in p.entries if (e.kind, None) in used or (e.kind, e.from_line) in used]
             lines = dict.fromkeys(x.key for x in parts if x.source not in ("entry", "figure"))
@@ -449,57 +454,8 @@ def cash_flows(p: Period, mapping: dict[str, str]) -> list[dict] | None:
         ("nc_asset_receivables", ("زيادة (نقص) المتبقي على مشتري الأصول", "Increase (decrease) in amounts owed by buyers of assets"), [Part("entry", "asset_receivables")]),
         ("nc_asset_financed", ("أصول موّلها قرض مباشرة", "Assets financed directly by a loan"), [Part("entry", "asset_financed")]),
     ]  # fmt: skip
-    if any(total_of(parts) for _, _, parts in apart):
+    if any(total_of(parts) or any(x.key in keep for x in parts) for _, _, parts in apart):
         rows.append(row("non_cash", ("معاملات غير نقدية، ليست ضمن المبالغ أعلاه", "Non-cash transactions, not included above"), None, "heading"))
         for key, title, parts in apart:
             add(key, title, parts)
     return rows
-
-
-def _held(s: Snapshot, mapping: dict[str, str], line: str) -> dict[tuple[str, str], Decimal]:
-    """What makes up the balance of one line: accounts, moves between lines, and last year's profit not closed yet."""
-    out = {("account", a): v for a, v in s.accounts.items() if v and mapping[a] == line}
-    if s.closes_year and line == "retained_earnings":
-        out["figure", "unclosed_profit"] = -figures(replace(s, closes_year=False), mapping).profit_ytd
-    for e in s.reclasses:
-        if line in (e.from_line, e.to_line):
-            out["entry", e.id] = out.get(("entry", e.id), ZERO) + (e.amount if line == e.to_line else -e.amount)
-    return out
-
-
-def _figure(p: Period, mapping: dict[str, str], key: str) -> Decimal:
-    """An amount that another statement already explains."""
-    if key.startswith("profit_ytd"):
-        return figures(p.start if key == "profit_ytd_start" else p.end, mapping).profit_ytd
-    r = results(p, mapping) or {}
-    return _sum(r, *BEFORE_ZAKAT) if key == "profit_before_zakat" else sum(r.values(), ZERO)
-
-
-def details(p: Period, mapping: dict[str, str], parts: list[Part]) -> dict[tuple[str, str], tuple[Decimal, tuple[str, ...]]]:
-    """The accounts, entries and figures behind a row: (kind, id) -> its amount and, for an account, how it was read."""
-    end, start = comparable(p.end, p.start) if p.start else (p.end, None)
-    if any(x.source == "end" for x in parts) and not any(x.source == "start" for x in parts):
-        end = p.end  # a balance is shown as it stands; only a change needs both dates alike
-    found: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
-    for x in parts:
-        if x.source in ("end", "start"):
-            s = end if x.source == "end" else start
-            items = _held(s, mapping, x.key) if s else {}
-        elif x.source in ("debit", "credit"):
-            side = 0 if x.source == "debit" else 1
-            items = {("account", a): v[side] for a, v in (p.movements or {}).items() if v[side] and mapping[a] == x.key}
-        elif x.source == "result":
-            before = p.start.accounts if p.start and not p.start_is_year_start else {}
-            of_line = (a for a in {**p.end.accounts, **before} if mapping.get(a) == x.key)
-            items = {("account", a): v for a in of_line if (v := before.get(a, ZERO) - p.end.accounts.get(a, ZERO))}
-        elif x.source == "entry":
-            items = defaultdict(lambda: ZERO)
-            for e in p.entries:
-                if e.kind == x.key and x.line in (None, e.from_line):
-                    items["entry", e.id] += e.amount
-        else:
-            items = {("figure", x.key): _figure(p, mapping, x.key)}
-        for k, v in items.items():
-            found[k] += x.sign * v
-    read: dict[str, tuple[str, ...]] = {x.key: tuple(dict.fromkeys(y.source for y in parts if y.key == x.key)) for x in parts}
-    return {k: (v, read[mapping[k[1]]] if k[0] == "account" else ()) for k, v in found.items() if v}

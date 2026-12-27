@@ -93,9 +93,13 @@ Every posted amount links back to its file, sheet, row and cell.
    means none. Answers move amounts between operating, investing and financing or between current and non-current, never
    the change in cash. IAS 7.43 transactions are listed under the cash flows.
 
-The Excel file has a detail sheet for each statement: every line opens to its accounts, the balances moved by the partner
-lists, and the explanations and answers, with a live total checked against the statement. Another sheet lists every
-account with its line.
+The Excel file (`audit_file.py`) is laid out as an auditor's working file. One sheet holds the trial balance with the
+statement line of every account, and it is the only place with account figures: statements and notes are live formulas over
+it. Amounts that no account shows by itself (customers in credit, suppliers in debit, current parts, the user's answers) stand
+in "Presentation entries", which the formulas also read. The auditor's two adjustment columns ship empty; what is typed there
+reaches every statement. Each line has a numbered note with its accounts, their movement and a check, the first sheet lists
+the checks between totals, and notes that a trial balance cannot fill are named with what they need. It holds no audit tests,
+sampling or opinion. Tests recalculate the file with LibreOffice and compare every formula with the program's figure.
 
 Financial position compares with the previous year end (IAS 34) or, by choice, the same date last year; the others with
 the same period last year. Every figure opens to its accounts and the source row in the file. Cash flows use the indirect

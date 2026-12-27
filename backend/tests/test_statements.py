@@ -79,34 +79,6 @@ def test_small_company_by_hand():
     assert equity == {"opening": 920, "net_profit": 168, "dividends": -60, "closing": 1028}
 
 
-def details_agree(p: st.Period, m: dict):
-    """The items behind every row that has details add up to the row, on every statement."""
-    for rows in (st.position(p.end, m), st.profit_or_loss(p, m), st.comprehensive_income(p, m), st.cash_flows(p, m), st.changes_in_equity(p, m)["rows"]):
-        for r in rows:
-            if r["kind"] in ("heading", "subtotal", "total") and not r["parts"]:  # a total of the rows above it
-                continue
-            behind = st.details(p, m, r["parts"])
-            assert sum(v for v, _ in behind.values()) == r["value"], (r["key"], behind)
-
-
-def test_details_add_up_to_every_figure():
-    p, m = small()
-    details_agree(p, m)
-    bought = next(r for r in st.cash_flows(p, m) if r["key"] == "cf_capex")
-    behind = st.details(p, m, bought["parts"])
-    assert behind["account", "machines"] == (-200, ("end", "start", "credit"))  # the additions, not the net change
-    # Without movements, with last year's profit still open, and with moves between lines
-    p, m = small(movements=None, entries=[st.Entry("a", "asset_payables", D(40), "trade_payables")])
-    p.start.accounts |= {"sales": D(-30), "wages": D(30), "zakat": D(5), "retained": D(-425)}
-    p.end.reclasses = [st.reclass("r", "lease_non_current", "lease_current", D(30))]
-    details_agree(p, m)
-    # A later part of the year, where income and expenses are differences
-    p, m = small()
-    p.start.closes_year, p.start_is_year_start = False, False
-    p.start.accounts |= {"sales": D(-30), "wages": D(20), "zakat": D(10)}
-    details_agree(p, m)
-
-
 def test_assets_bought_and_sold_on_credit():
     """Made-up answers: 80 of the 200 bought is still owed, 15 was owed before, and 25 of the 55 sold is not received."""
     before = values(st.cash_flows(*small()))
@@ -120,7 +92,6 @@ def test_assets_bought_and_sold_on_credit():
     assert (cash["cf_proceeds"], cash["cf_wc_receivables"]) == (30, before["cf_wc_receivables"] + 25)
     assert cash["cash_end"] == before["cash_end"] == 180
     assert (cash["nc_asset_payables"], cash["nc_asset_receivables"], cash["nc_leases"]) == (65, 25, 120)
-    details_agree(p, m)
     # Two suppliers' balances kept on different lines
     p.entries[2] = st.Entry("s", "asset_payables", D(-15), "accruals")
     cash = values(st.cash_flows(p, m))
@@ -145,7 +116,6 @@ def test_loans_received_and_repaid():
     cash = values(st.cash_flows(p, m))
     assert (cash["cf_loans_received"], cash["cf_loans_repaid"]) == (400, -280) and "cf_loans" not in cash
     assert "cf_capex" not in cash and cash["nc_asset_financed"] == 100 and cash["cash_end"] == 620
-    details_agree(p, m)
 
 
 def test_part_due_within_a_year():
@@ -356,8 +326,8 @@ def test_annual_statements_agree_with_the_ledger(books):
 
     for lang, title in (("ar", "المركز المالي"), ("en", "Financial position")):
         params = {"start": "2025-01-01", "end": "2025-12-31", "lang": lang}
-        sheet = load_workbook(io.BytesIO(w.exe("GET", f"{w.path}/statements/file", params=params).content))[title]
-        cells = {c[0].value: c[1].value for c in sheet.iter_rows()}
+        sheet = load_workbook(io.BytesIO(w.exe("GET", f"{w.path}/statements/file", params=params).content), data_only=True)[title]
+        cells = {c[0].value: c[2].value for c in sheet.iter_rows()}
         assert D(str(cells["إجمالي الأصول" if lang == "ar" else "Total assets"])) == D(assets[0])
     assert code(w.outsider("GET", f"{w.path}/statements", 404, params={"start": "2025-01-01", "end": "2025-12-31"})) == "not_found"
     assert code(report(w.exe, w, "2024-01-01", "2024-12-31", 404)) == "no_statement_data"
@@ -475,34 +445,6 @@ def test_answers_about_cash(books):
     kept = [e for e in w.aud("GET", f"{w.path}/statement-entries") if e["kind"] == "loans_due" and e["as_of"] == end]
     assert len(kept) == 2 and all(e["cancelled_at"] for e in kept)
     assert w.exe("GET", f"{w.path}/analysis", params={"start": "2025-01-01", "end": end})["cash"]
-
-
-@pytest.mark.parametrize("lang", ["ar", "en"])
-def test_file_shows_what_each_figure_is_made_of(books, lang):
-    w = books
-    confirm_lines(w, **CHOICES)
-    b = upload(w.acc, w.path, ledger([("مؤسسة أ", 2600000), ("مؤسسة ب", -131570.60)], 2468429.40), "customer_balances")
-    post(w, map_file(w.acc, w.path, b, period_id=w.december["id"]))
-    answers = [{"kind": "asset_payables", "as_of": d, "amount": a, "line": "accruals"} for d, a in (("2024-12-31", "0"), ("2025-12-31", "50000"))]
-    w.acc("PUT", f"{w.path}/statement-answers", json={"answers": answers, "reason": "=1+1 made-up"})
-    content = w.exe("GET", f"{w.path}/statements/file", params={"start": "2025-01-01", "end": "2025-12-31", "lang": lang}).content
-    wb, live = load_workbook(io.BytesIO(content), data_only=True), load_workbook(io.BytesIO(content))
-    mark, agrees = ("تفصيل ", "مطابق") if lang == "ar" else (" - detail", "Agrees")
-    sheets = [ws for ws in wb if mark in ws.title and "ربط" not in ws.title]
-    assert len(sheets) == 4
-    figures: list[list[float]] = []  # the figure of each line, then what is left after taking its items away
-    for ws in sheets:
-        for r in ws.iter_rows(min_row=8):
-            if live[ws.title].cell(r[0].row, 4).data_type == "f":
-                figures.append([float(r[3].value), float(r[3].value)])
-                assert len(r) == 5 or r[5].value == agrees, (ws.title, r[0].row)  # equity has no such column
-            elif figures and isinstance(r[3].value, int | float):
-                figures[-1][1] -= r[3].value
-    assert len(figures) > 30 and all(left == pytest.approx(0, abs=0.001) for _, left in figures)
-    words = [str(c.value) for ws in sheets for r in ws.iter_rows() for c in r]
-    assert any("=1+1 made-up" in x for x in words) and any(("عملاء أرصدتهم دائنة" if lang == "ar" else "Customers with credit") in x for x in words)
-    linked = wb["ربط الحسابات بالقوائم" if lang == "ar" else "Accounts to statements"]
-    assert sum(1 for r in linked.iter_rows(min_col=2, max_col=2, values_only=True) if str(r[0]).isdigit()) == 22
 
 
 def simple_tb(sales: int, opening_cash=100, opening_equity=-100) -> bytes:
