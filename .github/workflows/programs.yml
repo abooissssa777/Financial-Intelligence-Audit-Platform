@@ -66,8 +66,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, arch: arm64, name: Apple-M }
-          - { runner: macos-15-intel, arch: x86_64, name: Intel }
+          - { runner: macos-26, arch: arm64, name: Apple-M }
+          - { runner: macos-26-intel, arch: x86_64, name: Intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
