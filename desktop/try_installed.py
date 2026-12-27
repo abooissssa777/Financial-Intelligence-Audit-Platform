@@ -551,6 +551,7 @@ def restore(folder: Path, dump: Path, live: bool = True):
     import psycopg
 
     key = (folder / "database.key").read_text()
+    dump = shutil.copy(dump, folder / "restore-test.dump")  # PostgreSQL's tools cannot read a path with Arabic in it
     port = (folder / "database" / "postmaster.pid").read_text().splitlines()[3]
     where = f"host=127.0.0.1 port={port} user=fin password={key} dbname="
     with psycopg.connect(where + "postgres", autocommit=True) as c:
