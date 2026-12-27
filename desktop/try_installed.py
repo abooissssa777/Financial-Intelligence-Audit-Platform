@@ -358,9 +358,14 @@ def answer_save_dialog(target: Path):
         for top in dialogs():
             field, button = pick(top, "Edit", 1001), pick(top, "Button", 1)
             if field and button:
-                wanted = ctypes.create_unicode_buffer(str(target))
-                user32.SendMessageW(field, 0x000C, None, ctypes.cast(wanted, ctypes.c_void_p))  # WM_SETTEXT
-                if text(field) == str(target):
+                # Typed letter by letter: the window keeps its own suggestion when the text is merely replaced
+                user32.SendMessageW(field, 0x00B1, 0, -1)  # EM_SETSEL, everything
+                for letter in str(target):
+                    user32.SendMessageW(field, 0x0102, ord(letter), 1)  # WM_CHAR
+                time.sleep(1)
+                typed = text(field)
+                print("save window:", typed)
+                if typed == str(target):
                     user32.PostMessageW(button, 0x00F5, None, None)  # BM_CLICK
         time.sleep(2)
         return not dialogs()
@@ -504,9 +509,10 @@ def main(setup: str):
 
             save = native_save(home / "ملفاتي")
             identity(w.page)
+            mine = save_backup(w.page, save)
+            print("PASS a backup saved where the person chose")
             files(w.page, save)
             print("PASS logo and colours; statements and dashboard as PDF and HTML through the save window")
-            mine = save_backup(w.page, save)
             restore(folder, mine)
 
             backup = Path(clear(w.page, company=True))
