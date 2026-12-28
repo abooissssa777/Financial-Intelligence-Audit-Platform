@@ -90,7 +90,7 @@ def out(db: Session, b: ImportBatch) -> dict:
         "created_by": names.get(b.created_by), "created_by_id": b.created_by, "created_at": b.created_at,
         "submitted_by": names.get(b.submitted_by), "submitted_by_id": b.submitted_by, "submitted_at": b.submitted_at,
         "decided_by": names.get(b.decided_by), "decided_at": b.decided_at, "decision_note": b.decision_note,
-        "replaces": replaces,
+        "replaces": replaces, "bands": b.choices.get("bands"),
     }  # fmt: skip
 
 
@@ -143,6 +143,8 @@ def template(
     """An Excel file to fill in and upload through the same import."""
     if kind == ImportKind.chart_of_accounts:
         name, content = templates.chart_of_accounts(lang)
+    elif kind == ImportKind.customer_ageing:
+        name, content = templates.customer_ageing(lang)
     elif kind in PARTNER_KINDS:
         name, content = templates.partner_balances(lang, kind)
     else:
@@ -344,6 +346,18 @@ def send_back(
     service.send_back(db, request, s, batch, body.reason)
     db.commit()
     return out(db, batch)
+
+
+@router.post("/{batch_id}/undo", status_code=201)
+def undo(
+    batch_id: uuid.UUID, body: ReasonIn, request: Request, s: Scope = Depends(in_company("approve")),
+    db: Session = Depends(get_db),
+):  # fmt: skip
+    """Take back the approval of posted balances. Returns the draft that now holds their rows."""
+    batch = service.editable(db, s, batch_id, (BatchStatus.posted,))
+    draft = service.undo(db, request, s, batch, body.reason)
+    db.commit()
+    return out(db, draft)
 
 
 @router.post("/{batch_id}/cancel")

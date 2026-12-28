@@ -2,7 +2,7 @@
 
 import re
 
-from ..engine import classes
+from ..engine import ageing, classes
 from ..engine.chart import is_arabic, split_code_name
 from ..engine.numbers import clean_text, fold
 from ..models import PARTNER_KINDS, ImportKind
@@ -52,6 +52,9 @@ def find_header(rows: list[list[str]], kind: str = ImportKind.trial_balance) -> 
     """Best guess at (1-based header row, number of header rows). No header rows when the data starts at once."""
     if kind == ImportKind.chart_of_accounts:
         return _chart_header(rows)
+    if kind == ImportKind.customer_ageing:
+        told = [sum(ageing.read_title(c) is not None for c in r) for r in rows[:30]]
+        return (told.index(max(told)) + 1, 1) if max(told, default=0) > 1 else (1, 1)
 
     def score(row: list[str]) -> int:
         cells = [fold(c) for c in row if c.strip() and not re.search(r"\d", c) and len(c) < 60]
@@ -84,6 +87,8 @@ def suggest(kind: str, titles: list[str], sample: list[list[str]] | None = None)
     if kind == ImportKind.chart_of_accounts:
         return _suggest_chart(names, sample or []), []
 
+    if kind == ImportKind.customer_ageing:
+        return _suggest_ageing(titles, names, sample or []), []
     if kind in PARTNER_KINDS:
         return _suggest_partners(names, sample or []), []
 
@@ -302,6 +307,21 @@ def _suggest_partners(names: list[str], sample: list[list[str]]) -> dict[str, in
         found.pop("balance", None)
     elif "balance" not in found and len(sides) == 2:  # the only two amounts in the file
         found |= {f"balance_{s}": i for s, i in sides.items()}
+    return found
+
+
+def _suggest_ageing(titles: list[str], names: list[str], sample: list[list[str]]) -> dict[str, int]:
+    found: dict[str, int] = {}
+    if any(r[0].strip() for r in sample) and names and not names[0]:
+        found["partner"] = 0
+    bands = iter(ageing.BANDS)
+    for i, n in enumerate(names):
+        if isinstance(what := ageing.read_title(titles[i]), str):
+            found.setdefault(what, i)
+        elif what and (field := next(bands, None)):
+            found[field] = i
+        elif _has(n, _PARTNER) and not _has(n, _CODE):
+            found.setdefault("partner", i)
     return found
 
 

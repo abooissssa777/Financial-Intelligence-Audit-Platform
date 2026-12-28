@@ -21,7 +21,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 MONEY = Numeric(20, 4)
@@ -71,9 +71,11 @@ class ImportKind(enum.StrEnum):
     chart_of_accounts = "chart_of_accounts"
     customer_balances = "customer_balances"
     supplier_balances = "supplier_balances"
+    customer_ageing = "customer_ageing"
 
 
-PARTNER_KINDS = (ImportKind.customer_balances, ImportKind.supplier_balances)
+# Lists of customers or suppliers with a balance each. The ageing also spreads each balance over the days it is overdue
+PARTNER_KINDS = (ImportKind.customer_balances, ImportKind.supplier_balances, ImportKind.customer_ageing)
 
 
 class BatchStatus(enum.StrEnum):
@@ -82,6 +84,7 @@ class BatchStatus(enum.StrEnum):
     submitted = "submitted"  # waiting for approval, frozen
     posted = "posted"
     superseded = "superseded"  # posted once, later replaced with authorization
+    undone = "undone"  # posted once, then its approval was taken back; a new draft holds its rows
     cancelled = "cancelled"
 
 
@@ -324,6 +327,8 @@ class PartnerBalance(Base):
     period_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     batch_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("import_batches.id"), unique=True)
     kind: Mapped[str] = mapped_column(String(30))
+    # Ageing only, in the order of the file: [{"label": "1-30", "first": 1, "last": 30}], days overdue, None when open
+    bands: Mapped[list | None] = mapped_column(JSONB)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     posted_at: Mapped[datetime] = now()
     period: Mapped[FiscalPeriod] = relationship()
@@ -346,6 +351,7 @@ class PartnerBalanceLine(Base):
     source_row_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("import_rows.id"))
     name: Mapped[str] = mapped_column(String(300))
     balance: Mapped[Decimal] = mapped_column(MONEY)  # debit-positive
+    amounts: Mapped[list[Decimal] | None] = mapped_column(ARRAY(MONEY))  # ageing only: one for each band
     __table_args__ = (
         ForeignKeyConstraint(
             ["company_id", "partner_balance_id"], ["partner_balances.company_id", "partner_balances.id"],
@@ -362,7 +368,7 @@ class PartnerPlacement(Base):
     kind: Mapped[str] = mapped_column(String(30), primary_key=True)
     name: Mapped[str] = mapped_column(String(300), primary_key=True)
     line: Mapped[str] = mapped_column(String(40))
-    __table_args__ = (one_of("kind", PARTNER_KINDS),)
+    __table_args__ = (one_of("kind", (ImportKind.customer_balances, ImportKind.supplier_balances)),)
 
 
 # What the statements ask because balances cannot say it (engine/statements.py). The amount may be zero: "none"
@@ -390,6 +396,57 @@ class StatementEntry(Base):
         one_of("kind", ("reclass", "dividends", "prior_year", "capitalised", *ANSWER_KINDS)),
         CheckConstraint("(kind = 'reclass') = (from_line IS NOT NULL AND to_line IS NOT NULL)", name="lines"),
     )
+
+
+class StatementApproval(Base):
+    """Approved statements exactly as they stood. A database trigger forbids changing the figures or deleting them."""
+
+    __tablename__ = "statement_approvals"
+    id: Mapped[uuid.UUID] = pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"))
+    starts: Mapped[date] = mapped_column(Date)
+    as_of: Mapped[date] = mapped_column(Date)
+    compare: Mapped[str] = mapped_column(String(20))
+    report: Mapped[dict] = mapped_column(JSONB)
+    file_ar: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    file_en: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    sources: Mapped[list] = mapped_column(JSONB)  # the imports the figures rest on
+    note: Mapped[str | None] = mapped_column(Text)
+    approved_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime] = now()
+    cancelled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (
+        one_of("compare", ("year_end", "last_year")),
+        Index("uq_one_active_approval", "company_id", "starts", "as_of", unique=True, postgresql_where=text("cancelled_at IS NULL")),
+    )
+
+
+CALCULATIONS = ("zakat", "doubtful_debts")
+
+
+class Calculation(Base):
+    """What a user decided for a calculation at one date. The figures themselves are worked out from the books each time."""
+
+    __tablename__ = "calculations"
+    id: Mapped[uuid.UUID] = pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"))
+    kind: Mapped[str] = mapped_column(String(20))
+    as_of: Mapped[date] = mapped_column(Date)
+    inputs: Mapped[dict] = mapped_column(JSONB)
+    updated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    __table_args__ = (one_of("kind", CALCULATIONS), UniqueConstraint("company_id", "kind", "as_of"))
+
+
+class DashboardLayout(Base):
+    """The order one user gave the dashboard's cards."""
+
+    __tablename__ = "dashboard_layouts"
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), primary_key=True)
+    cards: Mapped[list] = mapped_column(JSONB)
 
 
 class AuditLog(Base):

@@ -29,7 +29,7 @@ class ColoursIn(BaseModel):
 
 
 class ReportIn(BaseModel):
-    report: Literal["statements", "dashboard"]
+    report: Literal["statements", "dashboard", "zakat", "doubtful_debts"]
     format: Literal["pdf", "html", "print"]
     start: date
     end: date
@@ -96,7 +96,7 @@ def report(body: ReportIn, request: Request, s: Scope = Depends(in_company("read
             log.exception("no PDF")
             raise fail(503, "pdf_failed") from None
     audit.record(
-        db, request, f"{'statements' if body.report == 'statements' else 'analysis'}.export", body.report, None,
+        db, request, f"{'analysis' if body.report == 'dashboard' else body.report}.export", body.report, None,
         user_id=s.user.id, company_id=s.company.id, after={"start": str(body.start), "end": str(body.end), "format": body.format},
     )  # fmt: skip
     db.commit()

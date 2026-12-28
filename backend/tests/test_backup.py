@@ -190,7 +190,7 @@ def test_backup_of_an_earlier_version(pc, tmp_path):
     r = pc.post("/api/desktop/restore", data={"password": PASSWORD}, files={"file": old})
     assert r.status_code == 200, r.text
     with get_engine().connect() as c:
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0006"
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0007"
     assert pc.post("/api/auth/login", json=LOGIN).status_code == 200
 
 

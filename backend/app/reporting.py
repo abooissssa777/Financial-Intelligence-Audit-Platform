@@ -54,6 +54,15 @@ class Partners:
     lines: list[tuple[str, Decimal, str]]  # name, balance, source row
 
 
+@dataclass
+class Ageing:
+    """What customers owed at one date, spread over the days it was overdue."""
+
+    batch_id: uuid.UUID
+    bands: list[dict]
+    lines: list[tuple[str, Decimal, list[Decimal], str]]  # name, balance, amount in each band, source row
+
+
 def _year_back(d: date) -> date:
     """The same day a year earlier, keeping month ends on month ends."""
     after = d + DAY
@@ -110,6 +119,7 @@ class Books:
             )
         )  # fmt: skip
         self.tbs = self._trial_balances(db)
+        self.ageing: dict[date, Ageing] = {}
         self.partners = self._partners(db)
         self.placements = {
             (p.kind, p.name): p.line
@@ -150,17 +160,21 @@ class Books:
 
     def _partners(self, db: Session) -> dict[tuple[str, date], Partners]:
         found = {
-            p.id: (p.kind, p.period.end_date, p.batch_id)
+            p.id: (p.kind, p.period.end_date, p.batch_id, p.bands)
             for p in db.scalars(
                 select(PartnerBalance).options(joinedload(PartnerBalance.period))
                 .where(PartnerBalance.company_id == self.company.id, PartnerBalance.is_active)
             )
         }  # fmt: skip
-        out = {(k, d): Partners(k, b, []) for k, d, b in found.values()}
+        self.ageing = {d: Ageing(b, bands, []) for _, d, b, bands in found.values() if bands}
+        out = {(k, d): Partners(k, b, []) for k, d, b, bands in found.values() if not bands}
         for ln in db.scalars(
             select(PartnerBalanceLine).where(PartnerBalanceLine.partner_balance_id.in_(found)).order_by(PartnerBalanceLine.name)
         ):
-            kind, day, _ = found[ln.partner_balance_id]
+            kind, day, _, bands = found[ln.partner_balance_id]
+            if bands:
+                self.ageing[day].lines.append((ln.name, ln.balance, ln.amounts, str(ln.source_row_id)))
+                continue
             out[kind, day].lines.append((ln.name, ln.balance, str(ln.source_row_id)))
         return out
 
@@ -272,7 +286,7 @@ class Books:
 
     # ---- choices offered to the user
 
-    def options(self) -> list[dict]:
+    def options(self, approved: frozenset[tuple[date, date]] = frozenset()) -> list[dict]:
         out = []
         for y in self.years:
             ps = y.periods
@@ -281,7 +295,8 @@ class Books:
             spans += [("quarter", i // 3 + 1, ps[i], ps[i + 2]) for i in range(0, 12, 3)]
             spans += [("ytd", p.number, ps[0], p) for p in ps if p.number not in (3, 6, 12) and p.end_date in self.tbs]
             spans += [("month", p.number, p, p) for p in ps]
-            out.append({"year": y.name, "periods": [self._option(*s) for s in spans]})
+            periods = [self._option(*s) for s in spans]
+            out.append({"year": y.name, "periods": [p | {"approved": (p["start"], p["end"]) in approved} for p in periods]})
         return out
 
     def _option(self, kind: str, number: int, first: FiscalPeriod, last: FiscalPeriod) -> dict:

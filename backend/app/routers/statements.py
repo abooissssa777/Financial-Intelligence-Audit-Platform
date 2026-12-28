@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import approvals, audit, doubtful
 from ..audit_file import workbook
 from ..brand import brand_of
 from ..db import get_db
@@ -26,12 +26,13 @@ from ..models import (
     Company,
     FiscalYear,
     PartnerPlacement,
+    StatementApproval,
     StatementEntry,
     User,
 )
 from ..reporting import OWED_LINES, Books, build, columns, entry_out, placements, used_accounts
 from ..security import Scope, in_company
-from ..statement_file import attachment
+from ..statement_file import attachment, file_name
 
 router = APIRouter(prefix="/api/companies/{company_id}", tags=["statements"])
 Kind = Literal["customer_balances", "supplier_balances"]
@@ -120,7 +121,11 @@ def set_lines(
 
 @router.get("/statements/periods")
 def periods(s: Scope = Depends(in_company("read")), db: Session = Depends(get_db)):
-    return Books(db, s.company).options()
+    approved = db.execute(
+        select(StatementApproval.starts, StatementApproval.as_of)
+        .where(StatementApproval.company_id == s.company.id, StatementApproval.cancelled_at.is_(None))
+    )  # fmt: skip
+    return Books(db, s.company).options(frozenset((a, b) for a, b in approved))
 
 
 def _built(db: Session, s: Scope, start: date, end: date, compare: str, every_line: bool = False) -> tuple[Books, dict]:
@@ -133,7 +138,73 @@ def _built(db: Session, s: Scope, start: date, end: date, compare: str, every_li
 @router.get("/statements")
 def statements(
     start: date, end: date, compare: Compare = "year_end", s: Scope = Depends(in_company("read")), db: Session = Depends(get_db)):
+    """The statements of a period: as approved once they are, whatever comparison is asked for, and from the books until then."""
+    if a := approvals.active(db, s.company.id, start, end):
+        return approvals.approved_report(db, Books(db, s.company), a)
     return _built(db, s, start, end, compare)[1]
+
+
+class ApprovalIn(BaseModel):
+    start: date
+    end: date
+    compare: Compare = "year_end"
+    accept_points: bool = False  # the approver has seen the points that remain
+    note: str | None = Field(None, max_length=500)
+
+
+@router.post("/statements/approval", status_code=201)
+def approve(body: ApprovalIn, request: Request, s: Scope = Depends(in_company("approve")), db: Session = Depends(get_db)):
+    """Fix the statements of a period as they stand: the page and the files show these figures until the approval is undone."""
+    db.scalar(select(Company.id).where(Company.id == s.company.id).with_for_update())
+    if approvals.active(db, s.company.id, body.start, body.end):
+        raise fail(409, "already_approved")
+    books, report = _built(db, s, body.start, body.end, body.compare)
+    if report["blocked"]:
+        raise fail(409, "statements_blocked", count=len(report["unmapped"]))
+    if any(i["severity"] == "error" for i in report["issues"]):
+        raise fail(409, "approval_errors")
+    points = [i for i in report["issues"] if i["severity"] == "warning"]
+    if points and not body.accept_points:
+        raise fail(409, "approval_points", count=len(points))
+    now = datetime.now(UTC)
+    full = build(books, body.start, body.end, body.compare, every_line=True) | {"approval": {"by": s.user.full_name, "at": now}}
+    shown, brand = columns(books, body.start, body.end, body.compare), brand_of(db, s.company.id)
+    aged = doubtful.for_statements(db, books, body.end, shown.other_day)
+    files = {lang: workbook(books, shown, full, lang, brand, aged)[1] for lang in ("ar", "en")}
+    a = StatementApproval(
+        id=uuid.uuid4(), company_id=s.company.id, starts=body.start, as_of=body.end, compare=body.compare, report=jsonable_encoder(report),
+        file_ar=files["ar"], file_en=files["en"], sources=approvals.sources(books, body.start, body.end), note=body.note or None,
+        approved_by=s.user.id, approved_at=now,
+    )  # fmt: skip
+    db.add(a)
+    totals = {
+        key: next((r["values"][0] for r in report["statements"][sheet]["rows"] if r["key"] == key), None)
+        for sheet, key in (("position", "total_assets"), ("position", "total_equity"), ("profit", "net_profit"))
+    }
+    audit.record(
+        db, request, "statements.approve", "statement_approval", a.id, user_id=s.user.id, company_id=s.company.id, reason=body.note or None,
+        after={"start": str(body.start), "end": str(body.end), "compare": body.compare, "totals": totals, "points": [i["code"] for i in points]},
+    )  # fmt: skip
+    db.commit()
+    return approvals.out(db, a)
+
+
+@router.post("/statements/approval/{approval_id}/undo")
+def undo_approval(
+    approval_id: uuid.UUID, body: ReasonIn, request: Request, s: Scope = Depends(in_company("approve")), db: Session = Depends(get_db)
+):
+    a = db.scalar(select(StatementApproval).where(StatementApproval.id == approval_id, StatementApproval.company_id == s.company.id).with_for_update())
+    if not a:
+        raise fail(404, "not_found")
+    if a.cancelled_at:
+        raise fail(409, "entry_cancelled")
+    a.cancelled_at, a.cancelled_by, a.cancel_reason = datetime.now(UTC), s.user.id, body.reason
+    audit.record(
+        db, request, "statements.undo_approval", "statement_approval", a.id, user_id=s.user.id, company_id=s.company.id, reason=body.reason,
+        before={"start": str(a.starts), "end": str(a.as_of), "approved_by": str(a.approved_by), "approved_at": a.approved_at.isoformat()},
+    )  # fmt: skip
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/statements/file")
@@ -142,13 +213,19 @@ def statements_file(
     s: Scope = Depends(in_company("read")),
     db: Session = Depends(get_db),
 ):  # fmt: skip
-    books, report = _built(db, s, start, end, compare, every_line=True)  # an auditor's adjustment may fill any of them
-    if report["blocked"]:
-        raise fail(409, "statements_blocked", count=len(report["unmapped"]))
-    name, content = workbook(books, columns(books, start, end, compare), report, lang, brand_of(db, s.company.id))
+    if a := approvals.active(db, s.company.id, start, end):
+        name, content, final = file_name(end, lang), a.file_ar if lang == "ar" else a.file_en, True
+    else:
+        books, report = _built(db, s, start, end, compare, every_line=True)  # an auditor's adjustment may fill any of them
+        if report["blocked"]:
+            raise fail(409, "statements_blocked", count=len(report["unmapped"]))
+        shown = columns(books, start, end, compare)
+        aged = doubtful.for_statements(db, books, end, shown.other_day)
+        name, content = workbook(books, shown, report, lang, brand_of(db, s.company.id), aged)
+        final = report["final"]
     audit.record(
         db, request, "statements.export", "statements", None, user_id=s.user.id, company_id=s.company.id,
-        after={"start": str(start), "end": str(end), "final": report["final"]},
+        after={"start": str(start), "end": str(end), "final": final, "approved": a is not None},
     )  # fmt: skip
     db.commit()
     return attachment(name, content)

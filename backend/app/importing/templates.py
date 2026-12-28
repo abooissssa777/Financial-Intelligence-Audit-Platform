@@ -144,7 +144,7 @@ _LINE = Border(bottom=Side(style="thin", color="D9D6CC"))
 _FONT = "Arial"
 
 
-def _sheet(wb: Workbook, lang: str, title: str, head, widths):
+def _sheet(wb: Workbook, lang: str, title: str, head, widths, freeze: str = "C2"):
     ws = wb.active
     ws.title = title
     ws.sheet_view.rightToLeft = lang == "ar"
@@ -154,7 +154,7 @@ def _sheet(wb: Workbook, lang: str, title: str, head, widths):
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         ws.column_dimensions[c.column_letter].width = width
     ws.row_dimensions[1].height = 30
-    ws.freeze_panes = "C2"
+    ws.freeze_panes = freeze
     ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = "landscape", 1, 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.print_title_rows = "1:1"
@@ -283,11 +283,51 @@ _PARTNERS = {
 }  # fmt: skip
 
 
+_AGEING = {
+    "ar": {
+        "file": "نموذج أعمار ديون العملاء.xlsx", "title": "أعمار الديون",
+        "head": ("اسم العميل", "غير مستحق", "1-30", "31-60", "61-90", "91-120", "أكثر من 120", "الإجمالي"),
+        "help": [
+            "اكتب كل عميل في سطر، ووزّع رصيده على الأعمدة حسب عدد أيام التأخر عن موعد السداد.",
+            "«غير مستحق» هو ما لم يحن موعد سداده بعد. وما دُفع زيادة يُكتب بالسالب.",
+            "يمكنك تغيير عدد الأيام في العناوين، بشرط أن تتابع الأعمدة بلا فجوات.",
+            "عمود الإجمالي يُحسب وحده، ومجموعه يجب أن يساوي رصيد العملاء في ميزان المراجعة للتاريخ نفسه.",
+            "بعد التعبئة احفظ الملف، ثم ارفعه من صفحة الاستيراد واختر «أعمار ديون العملاء».",
+        ],
+    },
+    "en": {
+        "file": "Customer ageing template.xlsx", "title": "Customer ageing",
+        "head": ("Customer name", "Not due", "1-30", "31-60", "61-90", "91-120", "Over 120", "Total"),
+        "help": [
+            "Write each customer on its own line, with the balance spread over the columns by the number of days overdue.",
+            "“Not due” is what is not payable yet. Write what was paid in excess as a negative amount.",
+            "You may change the days in the titles, as long as the columns follow each other without gaps.",
+            "The total is calculated for you. Its sum should equal customers in the trial balance of the same date.",
+            "Save the file, then upload it in Imports and choose “Customer ageing”.",
+        ],
+    },
+}  # fmt: skip
+
+
+def customer_ageing(lang: str) -> tuple[str, bytes]:
+    a = _AGEING[lang]
+    wb = Workbook()
+    ws = _sheet(wb, lang, a["title"], a["head"], (52, *(18,) * 7), freeze="B2")
+    for n in range(2, 502):
+        for c in range(1, 9):
+            ws.cell(n, c).border, ws.cell(n, c).font = _LINE, Font(name=_FONT)
+            if c > 1:
+                ws.cell(n, c).number_format = "#,##0.00"
+        ws.cell(n, 8, f'=IF(A{n}="","",SUM(B{n}:G{n}))')
+    _direct(ws, lang)
+    _help(wb, lang, a["help"])
+    return a["file"], _save(wb)
+
+
 def partner_balances(lang: str, kind: str) -> tuple[str, bytes]:
     file, title, name = _PARTNERS[lang][kind]
     wb = Workbook()
-    ws = _sheet(wb, lang, title, (name, *_PARTNERS[lang]["head"]), (52, 20, 20))
-    ws.freeze_panes = "B2"
+    ws = _sheet(wb, lang, title, (name, *_PARTNERS[lang]["head"]), (52, 20, 20), freeze="B2")
     for _ in range(300):
         ws.append([None, None, None])
         n = ws.max_row

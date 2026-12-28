@@ -1,0 +1,52 @@
+"""Approved statements: their figures stay as they stood, and what they rest on stays posted until the approval is undone."""
+
+import uuid
+from datetime import date
+
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .errors import fail
+from .models import StatementApproval, User
+from .reporting import DAY, Books, _year_back, build
+
+
+def active(db: Session, company_id: uuid.UUID, start: date, end: date) -> StatementApproval | None:
+    return db.scalar(
+        select(StatementApproval).where(
+            StatementApproval.company_id == company_id, StatementApproval.starts == start, StatementApproval.as_of == end,
+            StatementApproval.cancelled_at.is_(None),
+        )
+    )  # fmt: skip
+
+
+def refuse_when_approved(db: Session, company_id: uuid.UUID, batch_id: uuid.UUID) -> None:
+    """Posted balances behind approved statements stay as they are until that approval is undone."""
+    found = db.scalar(
+        select(StatementApproval).where(
+            StatementApproval.company_id == company_id, StatementApproval.cancelled_at.is_(None),
+            StatementApproval.sources.contains([str(batch_id)]),
+        ).order_by(StatementApproval.as_of).limit(1)
+    )  # fmt: skip
+    if found:
+        raise fail(409, "statements_approved", start=str(found.starts), end=str(found.as_of))
+
+
+def sources(books: Books, start: date, end: date) -> list[str]:
+    """The imports that the statements of a period and their comparatives can draw on."""
+    first = _year_back(start - DAY)
+    dated = [(t.ends, t.batch_id) for t in books.tbs.values()] + [(day, p.batch_id) for (_, day), p in books.partners.items()]
+    dated += [(day, a.batch_id) for day, a in books.ageing.items()]
+    return [str(b) for day, b in dated if first <= day <= end]
+
+
+def out(db: Session, a: StatementApproval) -> dict:
+    return {"id": a.id, "by": db.scalar(select(User.full_name).where(User.id == a.approved_by)), "at": a.approved_at, "note": a.note, "compare": a.compare}
+
+
+def approved_report(db: Session, books: Books, a: StatementApproval) -> dict:
+    """The report as approved, with whether the books would give something else today."""
+    now = build(books, a.starts, a.as_of, a.compare)
+    same = now is not None and not now["blocked"] and jsonable_encoder(now["statements"]) == a.report["statements"]
+    return a.report | {"approval": out(db, a) | {"changed": not same}}

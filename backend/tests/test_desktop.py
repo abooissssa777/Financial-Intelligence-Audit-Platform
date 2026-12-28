@@ -16,7 +16,7 @@ from app.routers import desktop
 
 from .conftest import PASSWORD
 from .test_flow import map_file, post_chart, ready, upload, year
-from .test_statements import ledger
+from .test_statements import CHOICES, confirm_lines, ledger
 
 SETUP = {"full_name": "محمد", "email": "Me@x.sa", "password": PASSWORD, "company_ar": "النخيل", "company_en": "Palm"}
 
@@ -85,10 +85,14 @@ def fill(http) -> str:
     for batch in (ready(w, december), partner):
         call("POST", f"{path}/imports/{batch['id']}/submit")
         call("POST", f"{path}/imports/{batch['id']}/approve", json={})
+    confirm_lines(w, **CHOICES)
     answer = {"kind": "lease_due", "as_of": "2025-12-31", "amount": "5"}
     call("PUT", f"{path}/statement-answers", json={"answers": [answer], "reason": "made-up"})
     call("PUT", f"{path}/partner-balances/placement", json={"kind": "customer_balances", "names": ["مؤسسة أ"], "line": "customer_advances"})
     call("PUT", f"{path}/brand/colours", json={"primary": "#1f4e9c"})
+    call("PUT", f"{path}/dashboard-layout", json={"cards": ["trend"]})
+    call("PUT", f"{path}/zakat", json={"end": "2025-12-31", "no_adjustments": True, "adjustments": []})
+    call("POST", f"{path}/statements/approval", 201, json={"start": "2025-01-01", "end": "2025-12-31", "accept_points": True})
     return company["id"]
 
 

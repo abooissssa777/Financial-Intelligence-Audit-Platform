@@ -1,6 +1,5 @@
 """The financial analysis as an Excel workbook: ratios, both comparisons and what moved net profit."""
 
-import io
 from decimal import Decimal
 
 from openpyxl.styles import Alignment, Border, Font
@@ -123,6 +122,4 @@ def analysis_workbook(company, found: dict, lang: str, brand: Brand) -> tuple[st
     b.table("position", b.as_at, "of_assets")
     b.moved()
     b.issues()
-    f = io.BytesIO()
-    b.wb.save(f)
-    return b.a["file"].format(**found), f.getvalue()
+    return b.a["file"].format(**found), b.content()

@@ -15,6 +15,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from .brand import Brand
+from .doubtful_file import _T as _DAYS
+from .doubtful_file import band_name
 from .engine import statements as st
 from .engine.lines import LINES, face_title
 from .engine.partners import OPPOSITE
@@ -26,46 +28,48 @@ _NOTE, _INPUT = "1F5FA8", "FFF8DC"  # a link, and a cell the auditor may fill
 
 _T = {
     "ar": {
-        "index": "الفهرس", "tb": "ميزان المراجعة", "moves": "تسويات العرض", "position_notes": "إيضاحات المركز المالي", "profit_notes": "إيضاحات الربح والخسارة", "missing": "إيضاحات مطلوبة",
+        "index": "الفهرس", "tb": "ميزان المراجعة", "moves": "تسويات العرض", "position_notes": "إيضاحات المركز المالي", "profit_notes": "إيضاحات الربح والخسارة", "ageing": "أعمار ديون العملاء", "missing": "إيضاحات مطلوبة",
         "index_title": "ملف القوائم المالية والمراجعة", "index_sub": "اضغط على اسم الورقة لفتحها", "index_head": ("الورقة", "ما فيها"),
         "about": {
             "tb": "كل الحسابات بأرصدتها، والبند الذي يدخل فيه كل حساب، وعمودان فارغان لتسويات المراجع", "moves": "مبالغ لا تظهر في حساب مستقل: العملاء الدائنون والموردون المدينون والأجزاء المتداولة والتوضيحات",
             "position": "كل رقم معادلة تجمع حساباته من ميزان المراجعة", "profit": "كل رقم معادلة تجمع حساباته من ميزان المراجعة", "comprehensive": "من قائمة الربح أو الخسارة والميزان", "equity": "من الميزان وتسويات العرض",
             "cash_flows": "الطريقة غير المباشرة، وبجانب كل رقم كيف حُسب", "position_notes": "حسابات كل بند في المركز المالي وحركتها", "profit_notes": "حسابات كل بند من الإيرادات والتكاليف والمصروفات",
-            "partners": "أسماء العملاء الدائنين والموردين المدينين", "missing": "إيضاحات لا تكفي بيانات الميزان لإعدادها", "issues": "نقاط تحتاج إلى مراجعة",
+            "partners": "أسماء العملاء الدائنين والموردين المدينين", "ageing": "أرصدة العملاء حسب أيام التأخر، والمخصص المحسوب لكل فئة", "missing": "إيضاحات لا تكفي بيانات الميزان لإعدادها", "issues": "نقاط تحتاج إلى مراجعة",
         },
         "checks": "المطابقات", "check_head": ("المطابقة", "الأول", "الثاني", "النتيجة"),
         "c_tb": "ميزان المراجعة: مجموع الأرصدة الختامية يساوي صفرًا", "c_moves": "ميزان المراجعة: الحركة المدينة تساوي الدائنة", "c_adjust": "تسويات المراجع: المدين يساوي الدائن", "c_present": "تسويات العرض: لا تغيّر إجمالي الميزان",
         "c_position": "إجمالي الأصول يساوي حقوق الملكية والالتزامات", "c_profit": "صافي الربح يساوي حسابات الإيرادات والمصروفات في الميزان", "c_equity": "حقوق الملكية في القائمتين", "c_cash": "النقد في التدفقات النقدية وفي المركز المالي", "c_notes": "إيضاحات لا تطابق القوائم (العدد)",
-        "tb_sub": "المدين موجب والدائن سالب. لمعرفة حسابات أي رقم في القوائم، صفِّ عمود «البند في القائمة» باسم البند", "name": "اسم الحساب", "code": "رقم الحساب", "statement": "القائمة", "face": "البند في القائمة", "line": "التصنيف التفصيلي", "note": "إيضاح",
+        "tb_sub": "المدين موجب والدائن سالب. لمعرفة حسابات أي رقم، صفِّ عمود «البند في القائمة». وللحركة وبقية الأعمدة اضغط علامة + فوق الأعمدة", "name": "اسم الحساب", "code": "رقم الحساب", "statement": "القائمة", "face": "البند في القائمة", "line": "التصنيف التفصيلي", "note": "إيضاح",
         "balance": "رصيد {day}", "debit": "حركة مدينة\nحتى {day}", "credit": "حركة دائنة\nحتى {day}", "adj_debit": "تسوية المراجع\nمدين", "adj_credit": "تسوية المراجع\nدائن", "adjusted": "الرصيد بعد التسوية\n{day}", "change": "التغير\nحتى {day}", "adj": "تسوية المراجع",
         "moves_sub": "تنقل المبلغ من بند إلى آخر في العرض فقط، ولا تغيّر رصيد أي حساب. المدين موجب والدائن سالب", "item": "البيان", "why": "السبب أو المصدر", "answers": "مبالغ أدخلها المستخدم وتدخل في التدفقات النقدية وحقوق الملكية", "none_moves": "لا توجد تسويات عرض",
         "from": "من", "to": "إلى", "unclosed": "ربح السنة السابقة الذي لم يُقفل بعد", "source": "من ورقة «{sheet}»",
         "tb_note": "كل رقم مجموع حساباته في ورقة «ميزان المراجعة» التي تحمل اسم البند نفسه، مع ورقة «تسويات العرض»", "how": "كيف حُسب الرقم",
         "h_change": "تغير رصيد", "h_result": "مبلغ الفترة", "h_credit": "الحركة الدائنة", "h_debit": "الحركة المدينة", "h_start": "الرصيد في بداية الفترة", "h_figure": "من قائمة الربح أو الخسارة", "h_entry": "من تسويات العرض", "h_sum": "رصيد البداية + صافي التغير",
         "notes_sub": "المدين موجب والدائن سالب، كما في الميزان. كل سطر مرتبط بحسابه", "in_statement": "الرقم في القائمة", "agrees": "المطابقة", "back": "رجوع إلى القائمة", "amount": "مبلغ الفترة\nحتى {day}",
-        "missing_sub": "لا يخمّنها البرنامج. اكتبها في العمود الأخير أو أرفقها", "missing_head": ("الإيضاح", "ما ينقصه", "اكتبه هنا"),
+        "ageing_sub": "من كشف أعمار الديون المستورد. المخصص من صفحة «الديون المشكوك فيها» في البرنامج", "ageing_head": ("أيام التأخر", "المستحق {day}", "نسبة الخسارة %", "المخصص"), "ageing_own": "عملاء بنسبة خاصة", "ageing_credit": "عملاء أرصدتهم دائنة", "ageing_net": "صافي أرصدة العملاء", "ageing_tb": "رصيد العملاء في ميزان المراجعة", "ageing_wait": "لم يكتمل احتساب المخصص في البرنامج، فلم تُعرض النسب",
+        "ageing_booked": "المخصص المسجل في ميزان المراجعة", "missing_sub": "لا يخمّنها البرنامج. اكتبها في العمود الأخير أو أرفقها", "missing_head": ("الإيضاح", "ما ينقصه", "اكتبه هنا"),
     },
     "en": {
-        "index": "Index", "tb": "Trial balance", "moves": "Presentation entries", "position_notes": "Notes - position", "profit_notes": "Notes - profit or loss", "missing": "Notes to complete",
+        "index": "Index", "tb": "Trial balance", "moves": "Presentation entries", "position_notes": "Notes - position", "profit_notes": "Notes - profit or loss", "ageing": "Ageing of receivables", "missing": "Notes to complete",
         "index_title": "Financial statements and audit file", "index_sub": "Click a sheet's name to open it", "index_head": ("Sheet", "What it holds"),
         "about": {
             "tb": "Every account with its balances and the line it belongs to, and two empty columns for the auditor's adjustments", "moves": "Amounts no account shows by itself: customers in credit, suppliers in debit, current parts and explanations",
             "position": "Each figure is a formula adding up its accounts in the trial balance", "profit": "Each figure is a formula adding up its accounts in the trial balance", "comprehensive": "From profit or loss and the trial balance", "equity": "From the trial balance and presentation entries",
             "cash_flows": "Indirect method, with how each figure is worked out beside it", "position_notes": "The accounts of each line of the position and their movement", "profit_notes": "The accounts of each line of revenue, costs and expenses",
-            "partners": "Names of customers in credit and suppliers in debit", "missing": "Notes the trial balance cannot fill", "issues": "Points that need review",
+            "partners": "Names of customers in credit and suppliers in debit", "ageing": "Customer balances by days overdue, and the allowance worked out for each band", "missing": "Notes the trial balance cannot fill", "issues": "Points that need review",
         },
         "checks": "Checks", "check_head": ("Check", "First", "Second", "Result"),
         "c_tb": "Trial balance: closing balances add up to zero", "c_moves": "Trial balance: debits equal credits", "c_adjust": "Auditor's adjustments: debits equal credits", "c_present": "Presentation entries leave the total unchanged",
         "c_position": "Total assets equal equity and liabilities", "c_profit": "Net profit equals the income and expense accounts", "c_equity": "Equity on both statements", "c_cash": "Cash in the cash flows and in the position", "c_notes": "Notes that differ from the statements (count)",
-        "tb_sub": "Debit is positive and credit negative. To see the accounts of any figure, filter “Statement line” by the line's name", "name": "Account name", "code": "Account code", "statement": "Statement", "face": "Statement line", "line": "Detailed class", "note": "Note",
+        "tb_sub": "Debit is positive and credit negative. To see the accounts of any figure, filter “Statement line”. For movements and the other columns, press + above the columns", "name": "Account name", "code": "Account code", "statement": "Statement", "face": "Statement line", "line": "Detailed class", "note": "Note",
         "balance": "Balance {day}", "debit": "Debits\nto {day}", "credit": "Credits\nto {day}", "adj_debit": "Auditor's adjustment\ndebit", "adj_credit": "Auditor's adjustment\ncredit", "adjusted": "Adjusted balance\n{day}", "change": "Change\nto {day}", "adj": "Auditor's adjustment",
         "moves_sub": "These move amounts between lines for presentation only and change no account balance. Debit is positive and credit negative", "item": "Item", "why": "Reason or source", "answers": "Amounts given by users, for the cash flows and changes in equity", "none_moves": "No presentation entries",
         "from": "From", "to": "To", "unclosed": "Last year's profit, not closed yet", "source": "From the “{sheet}” sheet",
         "tb_note": "Each figure adds up the accounts that carry the same line name in “Trial balance”, with “Presentation entries”", "how": "How it is worked out",
         "h_change": "Change in", "h_result": "Amount of the period", "h_credit": "Credits in", "h_debit": "Debits in", "h_start": "Balance at the start", "h_figure": "From profit or loss", "h_entry": "From presentation entries", "h_sum": "Opening cash + net change",
         "notes_sub": "Debit is positive and credit negative, as in the trial balance. Each row is linked to its account", "in_statement": "Figure in the statement", "agrees": "Check", "back": "Back to the statement", "amount": "Amount of the period\nto {day}",
-        "missing_sub": "The program does not guess these. Write them in the last column or attach them", "missing_head": ("Note", "What it needs", "Write it here"),
+        "ageing_sub": "From the imported ageing. The allowance is from “Doubtful debts” in the program", "ageing_head": ("Days overdue", "Owed {day}", "Loss rate %", "Allowance"), "ageing_own": "Customers with a rate of their own", "ageing_credit": "Customers in credit", "ageing_net": "Net customer balances", "ageing_tb": "Customers in the trial balance", "ageing_wait": "The allowance is not worked out in the program yet, so no rates are shown",
+        "ageing_booked": "Allowance in the trial balance", "missing_sub": "The program does not guess these. Write them in the last column or attach them", "missing_head": ("Note", "What it needs", "Write it here"),
     },
 }  # fmt: skip
 
@@ -150,6 +154,20 @@ class _File(_Book):
         if c.other and id(c.other) not in self.cols:
             self.cols[id(c.other)] = add("other", "balance", c.other_day)
         self.last_column = 6 + len(self.heads)
+        # What a reader needs at first sight. The rest is one click away, because the statements are calculated from it
+        self.shown = {self.closing, *self.adjust, self.sides[0].end} | ({self.cols[id(c.other)]} if c.other else set())
+
+    def fold(self, ws, shown: set[str]) -> None:
+        """Fold the amount columns that are not in `shown` behind the "+" above the column that follows them."""
+        folded = False
+        for n in range(7, self.last_column + 2):
+            column = ws.column_dimensions[get_column_letter(n)]
+            if n <= self.last_column and get_column_letter(n) not in shown:
+                column.outlineLevel, column.hidden, folded = 1, True, True
+            elif folded:
+                column.collapsed, folded = True, False
+                if n > self.last_column:
+                    column.width = 4
 
     def side(self, p: st.Period) -> _Side:
         """The columns of a period. The year to date shares its end with the period, and needs nothing else."""
@@ -233,6 +251,7 @@ class _File(_Book):
                 self.put(ws, r, self.cols[id(self.c.other)], self.c.other.accounts.get(a, ZERO))
         self.tb = ws
         self.tb_range = first, r
+        self.fold(ws, self.shown)
         self.text(ws, r + 1, 1, self.t["total"], bold=True)
         self.add_up(ws, r + 1, [get_column_letter(n) for n in range(7, self.last_column + 1)], first)
         ws.auto_filter.ref = f"A{top}:{get_column_letter(self.last_column)}{r}"
@@ -359,9 +378,7 @@ class _File(_Book):
                     self.cell(ws, r, side.change, f"={side.end}{r}-{side.start}{r}", sum(amounts, ZERO))
                 else:
                     self.put(ws, r, side.change, sum(amounts, ZERO))
-        for n, (key, _) in enumerate(self.heads, 7):
-            if key.startswith(("debit", "credit", "adj_")) or key == "end0":
-                ws.column_dimensions[get_column_letter(n)].hidden = True
+        self.fold(ws, self.shown - {self.closing, *self.adjust})
         ws.freeze_panes = None
 
     # ---- turning a figure into a formula
@@ -651,11 +668,50 @@ class _File(_Book):
                 if to := numbers.get(ws.cell(r, 6).value):
                     self.link(ws.cell(r, 6), *to)
 
-    def missing(self) -> None:
+    def ageing(self, now: dict, before: dict | None) -> None:
+        """What customers owe by days overdue, with the comparative date when its ageing has the same bands."""
+        other = [str(before["end"])] if before else []
+        title, owed, rate, allowance = self.a["ageing_head"]
+        ws = self.sheet(self.a["ageing"], self.a["ageing"], self.a["ageing_sub"], (52, *(20,) * (3 + len(other))), exact=True)
+        r = self.head(ws, [title, owed.format(day=now["end"]), *(owed.format(day=d) for d in other), rate, allowance])
+        first, last = r + 1, get_column_letter(len(other) + 4)
+        whole = lambda x: sum((Decimal(s["balance"]) for s in x["specific"]), ZERO)
+        rows = [(band_name(_DAYS[self.lang], b), Decimal(b["amount"]), n, b["rate"], b["allowance"]) for n, b in enumerate(now["bands"])]
+        if now["specific"] or (before and before["specific"]):
+            rows.append((self.a["ageing_own"], whole(now), None, None, str(sum((Decimal(x["allowance"]) for x in now["specific"]), ZERO))))
+        for name, amount, n, percent, needed in rows:
+            r += 1
+            self.text(ws, r, 1, name)
+            self.exact(ws, r, 2, amount)
+            if before:
+                self.exact(ws, r, 3, whole(before) if n is None else Decimal(before["bands"][n]["amount"]))
+            if now["final"]:
+                self.exact(ws, r, len(other) + 3, percent and Decimal(percent))
+                ws.cell(r, len(other) + 3).number_format = "0.00##"
+                self.exact(ws, r, len(other) + 4, Decimal(needed or 0))
+        r += 1
+        self.text(ws, r, 1, self.t["total"], bold=True)
+        self.add_up(ws, r, ["B", *(["C"] if before else []), *([last] if now["final"] else [])], first)
+        total = r
+        accounts = lambda line, letter: self.sum_of(letter, "E", f'"{self.line(line)}"')
+        found = [("B", now, self.closing)] + ([("C", before, self.cols[id(self.c.other)])] if before else [])
+        for n, key in enumerate(("ageing_credit", "ageing_net", "ageing_tb"), 1):
+            self.text(ws, total + n, 1, self.a[key], bold=n == 2)
+        for x, y, letter in found:
+            self.exact(ws, total + 1, ws[f"{x}1"].column, -Decimal(y["credits"]))
+            self.cell(ws, total + 2, x, f"={x}{total}+{x}{total + 1}", Decimal(y["total"]), True)
+            self.cell(ws, total + 3, x, "=" + accounts("receivables_gross", letter), Decimal(y["control"]))
+        if now["final"]:
+            self.text(ws, total + 5, 1, self.a["ageing_booked"])
+            self.cell(ws, total + 5, last, "=-" + accounts("receivables_allowance", self.closing), Decimal(now["recorded"]))
+        else:
+            self.text(ws, total + 5, 1, self.a["ageing_wait"], color="8A5300")
+
+    def missing(self, aged: bool = False) -> None:
         ws = self.sheet(self.a["missing"], self.a["missing"], self.a["missing_sub"], (44, 70, 60), wide=True)
         r = self.head(ws, self.a["missing_head"])
         for lines, title, needs in _MISSING:
-            if lines and not self.tb_lines & set(lines):
+            if (lines and not self.tb_lines & set(lines)) or (aged and lines == ("receivables_gross",)):
                 continue
             r += 1
             self.text(ws, r, 1, title[self.n], bold=True, wrap=True)
@@ -667,7 +723,7 @@ class _File(_Book):
 
     def index(self, ws, r: int) -> None:
         """Links to the sheets, listed below row `r`, and the totals that have to agree."""
-        names = {self.a[k]: k for k in ("tb", "moves", "position_notes", "profit_notes", "missing")} | {v: k for k, v in self.t["sheets"].items()}
+        names = {self.a[k]: k for k in ("tb", "moves", "position_notes", "profit_notes", "ageing", "missing")} | {v: k for k, v in self.t["sheets"].items()}
         names |= {self.t[k]: k for k in ("partners", "issues")}
         for sheet in self.wb.sheetnames[1:]:
             r += 1
@@ -719,7 +775,8 @@ class _File(_Book):
                 ws[f"{x}{r}"].alignment = Alignment(horizontal="right", vertical="center")
 
 
-def workbook(books: Books, columns: Columns, report: dict, lang: str, brand: Brand) -> tuple[str, bytes]:
+def workbook(books: Books, columns: Columns, report: dict, lang: str, brand: Brand, ageing: tuple[dict, dict | None] | None = None) -> tuple[str, bytes]:
+    """`ageing`: the doubtful debts calculation at the end of the period, and at the comparative date."""
     b = _File(books, columns, report, lang, brand)
     m, now, before = books.mapping, columns.now, columns.before
     keep = columns.lines(m)
@@ -750,7 +807,9 @@ def workbook(books: Books, columns: Columns, report: dict, lang: str, brand: Bra
     b.link_notes()
     if named:  # the names come after the notes that sum them
         b.wb.move_sheet(b.t["partners"], len(b.wb.sheetnames))
-    b.missing()
+    if ageing:
+        b.ageing(*ageing)
+    b.missing(bool(ageing) and ageing[0]["final"])
     b.issues()
     b.index(front, listed)
     return b.t["file"].format(**report), b.content()

@@ -11,8 +11,9 @@ from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.orm import Session, undefer
 
 from .. import audit
+from ..approvals import refuse_when_approved
 from ..config import get_settings
-from ..engine import chart, classes, partners
+from ..engine import ageing, chart, classes, partners
 from ..engine import trial_balance as tb
 from ..engine.lines import allowed
 from ..engine.numbers import clean_text
@@ -33,6 +34,7 @@ from ..models import (
     TrialBalanceLine,
 )
 from ..security import Scope
+from .columns import headers
 from .reader import Sheet, UnreadableFile, read_file
 
 EDITABLE = (BatchStatus.uploaded, BatchStatus.draft)
@@ -41,6 +43,7 @@ EDITABLE = (BatchStatus.uploaded, BatchStatus.draft)
 ENGINES = {
     ImportKind.trial_balance: tb, ImportKind.chart_of_accounts: chart,
     ImportKind.customer_balances: partners, ImportKind.supplier_balances: partners,
+    ImportKind.customer_ageing: ageing,
 }  # fmt: skip
 
 
@@ -119,13 +122,18 @@ def apply_mapping(
             raise fail(409, "period_closed")
         if is_tb and movement_scope is None:
             raise fail(422, "movement_scope_required")
+    choices = {}
+    if batch.kind == ImportKind.customer_ageing:
+        if (bands := ageing.bands_of(mapping, headers(source.rows, header_row, header_rows))) is None:
+            raise fail(422, "ageing_bands")
+        choices = {"bands": bands}
     before = _settings(batch)
     batch.sheet, batch.header_row, batch.header_rows, batch.mapping = sheet, header_row, header_rows, mapping
     batch.period_id = period_id if dated else None
     batch.movement_scope = movement_scope if is_tb else None
     batch.create_missing_accounts = is_tb and create_missing_accounts
     batch.status = BatchStatus.draft
-    batch.choices = {}
+    batch.choices = choices
     # Remapping restarts from the untouched file. Earlier corrections stay in the audit log.
     db.execute(delete(ImportRow).where(ImportRow.batch_id == batch.id))
     start = header_row - 1 + header_rows
@@ -229,7 +237,7 @@ def _control_balance(db: Session, company: Company, batch: ImportBatch) -> Decim
         .join(Account, Account.id == TrialBalanceLine.account_id)
         .where(
             TrialBalance.company_id == company.id, TrialBalance.is_active, TrialBalance.period_id == batch.period_id,
-            Account.statement_line == partners.CONTROL_LINE[batch.kind],
+            Account.statement_line == partners.CONTROL_LINE.get(batch.kind, ageing.CONTROL_LINE),
         )
     )  # fmt: skip
 
@@ -237,6 +245,9 @@ def _control_balance(db: Session, company: Company, batch: ImportBatch) -> Decim
 def analyse(db: Session, company: Company, batch: ImportBatch, rows: list[ImportRow]):
     """Run the deterministic engine. Returns (lines, row issues, batch issues, totals)."""
     source = [tb.SourceRow(r.row_no, effective(r, batch.mapping), r.raw, r.excluded) for r in rows]
+    if batch.kind == ImportKind.customer_ageing:
+        control = _control_balance(db, company, batch)
+        return ageing.validate(source, set(batch.mapping), batch.choices["bands"], company.balance_tolerance, control)
     if batch.kind in PARTNER_KINDS:
         return partners.validate(
             source, set(batch.mapping), batch.kind == ImportKind.customer_balances, company.balance_tolerance,
@@ -358,6 +369,36 @@ def cancel(db: Session, request: Request, scope: Scope, batch: ImportBatch, reas
     _log(db, request, scope, "import.cancel", batch, reason=reason)
 
 
+def undo(db: Session, request: Request, scope: Scope, batch: ImportBatch, reason: str) -> ImportBatch:
+    """Take back an approval. What was posted is kept as history, and a new draft with the same rows takes its place."""
+    if batch.kind == ImportKind.chart_of_accounts:
+        raise fail(409, "wrong_status", status=batch.status)
+    db.scalar(select(Company).where(Company.id == scope.company.id).with_for_update())
+    _open_period(db, batch)
+    refuse_when_approved(db, scope.company.id, batch.id)
+    model = PartnerBalance if batch.kind in PARTNER_KINDS else TrialBalance
+    posted = db.scalar(select(model).where(model.batch_id == batch.id))
+    posted.is_active = False
+    same = (
+        "company_id", "file_id", "kind", "sheet", "header_row", "header_rows", "mapping", "period_id", "movement_scope",
+        "create_missing_accounts", "choices", "created_by",
+    )  # fmt: skip
+    draft = ImportBatch(id=uuid.uuid4(), status=BatchStatus.draft, decision_note=reason, **{f: getattr(batch, f) for f in same})
+    db.add(draft)
+    db.flush()
+    kept = ("row_no", "raw", "corrections", "excluded", "exclusion_reason", "issues", "has_error")
+    db.execute(
+        insert(ImportRow),
+        [{"id": uuid.uuid4(), "batch_id": draft.id, **{f: getattr(r, f) for f in kept}} for r in rows_of(db, batch)],
+    )
+    before = {"status": batch.status, "approved_by": str(batch.decided_by), "approved_at": batch.decided_at.isoformat()}
+    _decide(batch, scope, BatchStatus.undone, reason)
+    _log(db, request, scope, "import.undo", batch, reason=reason, before=before, after={"status": batch.status, "draft": str(draft.id)})
+    db.flush()
+    revalidate(db, scope.company, draft)
+    return draft
+
+
 def approve(
     db: Session, request: Request, scope: Scope, batch: ImportBatch, *, replace: bool, reason: str | None
 ) -> None:
@@ -424,6 +465,7 @@ def _supersede(db, request, scope: Scope, batch, entity: str, current, replace: 
         return
     if not replace:
         raise fail(409, "replace_required", kind=entity, posted_at=current.posted_at.isoformat())
+    refuse_when_approved(db, scope.company.id, current.batch_id)
     current.is_active = False
     current.batch.status = BatchStatus.superseded
     audit.record(
@@ -442,12 +484,13 @@ def active_partners(db: Session, company_id: uuid.UUID, period_id: uuid.UUID, ki
     )  # fmt: skip
 
 
-def _post_partners(db, request, scope: Scope, batch, rows, lines: list[partners.PartnerLine], replace: bool, reason) -> None:
+def _post_partners(db, request, scope: Scope, batch, rows, lines: list[partners.PartnerLine | ageing.AgeingLine], replace: bool, reason) -> None:
     period = _open_period(db, batch)
     cid = scope.company.id
     current = active_partners(db, cid, period.id, batch.kind)
     _supersede(db, request, scope, batch, "partner_balance", current, replace, reason)
-    posted = PartnerBalance(id=uuid.uuid4(), company_id=cid, period_id=period.id, batch_id=batch.id, kind=batch.kind)
+    bands = [{k: b[k] for k in ("label", "first", "last")} for b in batch.choices.get("bands", [])] or None
+    posted = PartnerBalance(id=uuid.uuid4(), company_id=cid, period_id=period.id, batch_id=batch.id, kind=batch.kind, bands=bands)
     db.add(posted)
     db.flush()
     row_ids = {r.row_no: r.id for r in rows}
@@ -456,7 +499,7 @@ def _post_partners(db, request, scope: Scope, batch, rows, lines: list[partners.
         [
             {
                 "id": uuid.uuid4(), "company_id": cid, "partner_balance_id": posted.id, "source_row_id": row_ids[ln.row_no],
-                "name": ln.name, "balance": ln.balance,
+                "name": ln.name, "balance": ln.balance, "amounts": ln.amounts if bands else None,
             }
             for ln in lines
         ],

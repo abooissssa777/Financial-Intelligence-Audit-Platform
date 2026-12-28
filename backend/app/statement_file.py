@@ -12,6 +12,7 @@ from openpyxl import Workbook
 from openpyxl.drawing.image import Image
 from openpyxl.styles import Alignment, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.views import Selection
 
 from .brand import Brand
 from .engine.lines import LINES
@@ -23,7 +24,7 @@ _THIN, _DOUBLE = Side(style="thin", color="17231F"), Side(style="double", color=
 
 _T = {
     "ar": {
-        "file": "القوائم المالية {end}.xlsx", "draft": "مسودة - توجد نقاط تحتاج إلى مراجعة، انظر ورقة «ملاحظات»",
+        "file": "القوائم المالية {end}.xlsx", "approved": "قوائم معتمدة - اعتمدها {by} بتاريخ {on}", "draft": "مسودة - توجد نقاط تحتاج إلى مراجعة، انظر ورقة «ملاحظات»",
         "position": "قائمة المركز المالي", "profit": "قائمة الربح أو الخسارة", "comprehensive": "قائمة الدخل الشامل",
         "equity": "قائمة التغيرات في حقوق الملكية", "cash_flows": "قائمة التدفقات النقدية",
         "partners": "أرصدة معروضة منفصلة", "issues": "ملاحظات",
@@ -36,7 +37,7 @@ _T = {
         "none": "لا توجد ملاحظات", "entries": "توضيحات المستخدم", "entry_head": ("التاريخ", "النوع", "المبلغ", "من", "إلى", "السبب"),
     },
     "en": {
-        "file": "Financial statements {end}.xlsx", "draft": "Draft - some points need review, see the “Points to review” sheet",
+        "file": "Financial statements {end}.xlsx", "approved": "Approved by {by} on {on}", "draft": "Draft - some points need review, see the “Points to review” sheet",
         "position": "Statement of financial position", "profit": "Statement of profit or loss", "comprehensive": "Statement of comprehensive income",
         "equity": "Statement of changes in equity", "cash_flows": "Statement of cash flows",
         "partners": "Balances shown separately", "issues": "Points to review",
@@ -86,12 +87,28 @@ _ISSUES = {
 }  # fmt: skip
 
 
+def file_name(end, lang: str) -> str:
+    return _T[lang]["file"].format(end=end)
+
+
 def attachment(name: str, content: bytes) -> Response:
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}"},
     )
+
+
+def settle_views(wb: Workbook) -> None:
+    """One selection for each pane of a sheet, and no more.
+
+    openpyxl adds selections each time panes are frozen and keeps them when they are released. Excel then finds a
+    selection in a pane that is not there, and offers to repair the file.
+    """
+    for ws in wb.worksheets:
+        frozen, ws.sheet_view.selection = ws.freeze_panes, [Selection()]
+        ws.sheet_view.pane = None
+        ws.freeze_panes = frozen
 
 
 def _money(text: str | None) -> Decimal | None:
@@ -115,7 +132,10 @@ class _Book:
         company = self.company.name_ar if self.lang == "ar" else self.company.name_en
         for text, size in ((company, 14), (title, 13), (sub, 11), (self.t["exact" if exact else "currency"].format(**self.report), 9)):
             self.text(ws, ws.max_row + 1 if ws["A1"].value else 1, 1, text, bold=size > 11, size=size)
-        if not self.report["final"]:
+        if approval := self.report.get("approval"):
+            on = approval["at"].astimezone().date()
+            self.text(ws, ws.max_row + 1, 1, self.t["approved"].format(by=approval["by"], on=on), bold=True, color="0B6A51")
+        elif not self.report["final"]:
             self.text(ws, ws.max_row + 1, 1, self.t["draft"], bold=True, color="A82A22")
         if self.logo:
             image = Image(io.BytesIO(self.logo))
@@ -160,6 +180,7 @@ class _Book:
 
     def content(self) -> bytes:
         saved, out = io.BytesIO(), io.BytesIO()
+        settle_views(self.wb)
         self.wb.save(saved)
         paths = {f"xl/worksheets/sheet{n}.xml": ws.title for n, ws in enumerate(self.wb.worksheets, 1)}
 
