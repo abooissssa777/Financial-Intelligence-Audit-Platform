@@ -84,10 +84,15 @@ jobs:
         run: |
           pip install ./backend -r desktop/requirements.txt
           lipo -archs "$(python -c 'import sys; print(sys.executable)')"
-          if [ $TARGET_ARCH = arm64 ]; then
-            python -m venv build/tools && build/tools/bin/pip install -q delocate
-            python desktop/both_chips.py build/tools/bin/delocate-merge
-          fi
+      - name: Packages for both chips
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 6
+        run: |
+          python -m venv build/tools && build/tools/bin/pip install -q delocate
+          python desktop/both_chips.py build/tools/bin/delocate-merge
+      - name: Build
+        timeout-minutes: 8
+        run: |
           python desktop/version.py "$VERSION"
           pyinstaller --noconfirm desktop/program.spec
       - name: PostgreSQL

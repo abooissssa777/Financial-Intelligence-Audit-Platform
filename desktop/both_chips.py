@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as place:
     ready.mkdir()
     for n, d in enumerate(sorted(filter(intel_only, importlib.metadata.distributions()), key=lambda d: d.name)):
         package = f"{d.name}=={d.version}"
+        print(package, flush=True)
         apple, intel = (download(package, chip, Path(place) / f"{n}-{chip}") for chip in SYSTEM)
         if apple and "universal2" in apple.name:
             how = "one download for both"
@@ -46,7 +47,7 @@ with tempfile.TemporaryDirectory() as place:
             how = "compiled for both"
             both = os.environ | {"ARCHFLAGS": "-arch arm64 -arch x86_64", "MACOSX_DEPLOYMENT_TARGET": "13.0"}
             subprocess.run([*PIP, "wheel", "--no-deps", "--no-cache-dir", "--no-binary", d.name, "-w", ready, package], check=True, env=both)
-        print(package, how, flush=True)
+        print("   ", how, flush=True)
     subprocess.run([*PIP, "install", "--force-reinstall", "--no-deps", *ready.iterdir()], check=True)
 left = [d.name for d in importlib.metadata.distributions() if intel_only(d)]
 assert not left, left
