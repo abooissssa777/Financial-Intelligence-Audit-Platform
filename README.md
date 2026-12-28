@@ -112,6 +112,10 @@ reaches every statement. Each line has a numbered note with its accounts, their 
 the checks between totals, and notes that a trial balance cannot fill are named with what they need. It holds no audit tests,
 sampling or opinion. Tests recalculate the file with LibreOffice and compare every formula with the program's figure.
 
+The *Change %* column compares the first two columns by the rule of the analysis page (`row_change`): none from zero or across a
+change of sign, and an expense that grows is positive. It is worked out when shown, so approved figures stay as kept. The Excel
+file does not have it.
+
 On screen each statement is a sheet of A4 in the middle of the page (`.a4` in `index.css`); changes in equity lies on its
 side, as in the PDF. A statement longer than a page makes the sheet longer, and on a phone the sheet takes the width there is.
 

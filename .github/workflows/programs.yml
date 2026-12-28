@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: 1.9.1
+  VERSION: 1.9.2
   POSTGRES: 16.16-1
 jobs:
   windows:
@@ -66,9 +66,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64, name: Apple-M }
-          - { arch: x86_64, name: Intel }
-    runs-on: macos-26-intel  # for both: machines with an Apple chip are often not to be had
+          - { arch: arm64, name: Apple-M, machine: macos-15-intel }
+          - { arch: x86_64, name: Intel, machine: macos-26-intel }
+    runs-on: ${{ matrix.machine }}  # Intel for both: Apple chips are often not to be had. Two kinds, so one queue does not hold up both
     env: { TARGET_ARCH: "${{ matrix.arch }}" }
     timeout-minutes: 45
     steps:

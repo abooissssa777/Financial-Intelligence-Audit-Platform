@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .engine import partners
 from .engine import statements as st
+from .engine.analysis import row_change
 from .engine.chart import STORED, Chart
 from .engine.lines import LINES, differs
 from .engine.numbers import fold, money
@@ -325,6 +326,23 @@ def _merge(columns: list[list[dict] | None]) -> list[dict]:
         r.pop("parts")
         r["values"] = [None if r["kind"] == "heading" else money(v) for v in r["values"]]
     return rows
+
+
+def with_changes(report: dict) -> dict:
+    """The report with each row's percentage change between its first two columns, by the same rule as the analysis.
+
+    Added on the way out, never kept: an approved report stays exactly as it was approved.
+    """
+    if report["blocked"]:
+        return report
+    statements = dict(report["statements"])
+    for key in ("position", "profit", "comprehensive", "cash_flows"):
+        rows = []
+        for r in statements[key]["rows"]:
+            now, before = (None if v is None else Decimal(v) for v in r["values"][:2])
+            rows.append(r | {"change_pct": money(row_change(r["kind"], now, before, profit=key == "profit")[1])})
+        statements[key] = statements[key] | {"rows": rows}
+    return report | {"statements": statements}
 
 
 @dataclass

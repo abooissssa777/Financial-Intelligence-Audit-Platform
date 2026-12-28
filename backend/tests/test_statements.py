@@ -8,6 +8,7 @@ from openpyxl import Workbook, load_workbook
 
 from app.engine import partners
 from app.engine import statements as st
+from app.engine.analysis import row_change
 from app.engine.lines import LINES, allowed, suggest
 from app.engine.trial_balance import SourceRow
 
@@ -312,6 +313,7 @@ def test_annual_statements_agree_with_the_ledger(books):
     confirm_lines(w, **CHOICES)
     r = report(w.exe, w)
     assert row(r, "profit", "revenue") == ["7129299.75", None]
+    assert all(x["change_pct"] is None for x in r["statements"]["profit"]["rows"])  # nothing to compare with
     assert row(r, "profit", "gross_profit")[0] == "2025079.40" and row(r, "profit", "net_profit")[0] == "577234.55"
     assets, claims = row(r, "position", "total_assets"), row(r, "position", "total_equity_liabilities")
     assert assets == claims and None not in assets  # the comparative comes from the opening balances
@@ -479,6 +481,9 @@ def test_periods_comparatives_and_missing_months(world):
     assert r["statements"]["equity"]["tables"][0]["rows"][0]["value"] == "1900.00"  # includes the first quarter's profit
     assert row(r, "position", "cash") == ["3400.00", "900.00"] and r["compare_day"] == "2025-12-31"
     assert r["final"], r["issues"]
+    pct = lambda r, statement, key: next(x["change_pct"] for x in r["statements"][statement]["rows"] if x["key"] == key)
+    assert pct(r, "profit", "revenue") == "400.00"  # the quarter against the same quarter, not the year to date
+    assert pct(r, "position", "cash") == "277.7778"
     r = report(w.exe, w, "2026-01-01", "2026-06-30", compare="last_year")
     assert row(r, "position", "cash") == ["3400.00", "800.00"] and row(r, "profit", "revenue") == ["2500.00", "700.00"]
     # Sales alone, without the trial balance of the month before, cannot give one month
@@ -511,3 +516,13 @@ def test_posted_partner_lines_cannot_change(books):
         c.execute(text("UPDATE partner_balance_lines SET balance = 0"))
 
 
+
+
+def test_change_of_a_row():
+    pct = lambda kind, now, before, profit=False: row_change(kind, D(now), D(before), profit=profit)[1]
+    assert pct("line", 90, 100) == -10 and pct("line", 0, 100) == -100
+    assert pct("line", 5, 0) is None and pct("total", -5, 5) is None  # from zero, or from profit to loss
+    assert pct("line", -120, -100, profit=True) == 20  # the expense grew
+    assert pct("total", -120, -100, profit=True) == -20  # the loss grew
+    assert pct("line", -120, -100) == -20  # more cash went out
+    assert row_change("line", D(1), None, profit=False) == (None, None)

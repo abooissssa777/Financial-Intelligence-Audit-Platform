@@ -364,6 +364,14 @@ def change(now: Decimal | None, before: Decimal | None) -> tuple[Decimal | None,
     return now - before, share
 
 
+def row_change(kind: str, now: Decimal | None, before: Decimal | None, *, profit: bool) -> tuple[Decimal | None, Decimal | None]:
+    """The change of one row of a statement. In profit or loss, an expense that grows has a positive percentage."""
+    difference, share = change(now, before)
+    if share is not None and kind == "line" and profit and before < 0:
+        share = -share
+    return difference, share
+
+
 def _status(m: Metric, now: Decimal | None, before: Decimal | None) -> str:
     if now is None:
         return "none"
@@ -462,9 +470,7 @@ def comparison(now: list[dict], before: list[dict] | None, base: str) -> list[di
         else:
             other = None if before is None else earlier[r["key"]]["value"] if r["key"] in earlier else ZERO
             values = [r["value"], other]
-            difference, share = change(*values)
-            if share is not None and r["kind"] == "line" and base == "revenue" and values[1] < 0:
-                share = -share  # an expense that grows has a positive percentage
+            difference, share = row_change(r["kind"], *values, profit=base == "revenue")
             shares = [v / w * HUNDRED if v is not None and w and w > 0 else None for v, w in zip(values, whole, strict=True)]
             r |= {"values": values, "change": difference, "change_pct": share, "shares": shares}
         del r["value"]

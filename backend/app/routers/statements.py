@@ -30,7 +30,7 @@ from ..models import (
     StatementEntry,
     User,
 )
-from ..reporting import OWED_LINES, Books, build, columns, entry_out, placements, used_accounts
+from ..reporting import OWED_LINES, Books, build, columns, entry_out, placements, used_accounts, with_changes
 from ..security import Scope, in_company
 from ..statement_file import attachment, file_name
 
@@ -144,8 +144,8 @@ def statements(
     `live`: from the books in any case, for the accounts behind the analysis and the dashboard.
     """
     if not live and (a := approvals.active(db, s.company.id, start, end)):
-        return approvals.approved_report(db, Books(db, s.company), a)
-    return _built(db, s, start, end, compare)[1]
+        return with_changes(approvals.approved_report(db, Books(db, s.company), a))
+    return with_changes(_built(db, s, start, end, compare)[1])
 
 
 class ApprovalIn(BaseModel):

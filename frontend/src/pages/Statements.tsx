@@ -1,5 +1,5 @@
 import { Download, LockKeyhole } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { type Approval, type DetailAccount, type Entry, type Issue, ROLES, type Statements as Report, type StatementRow, type Unmapped } from '../api'
 import { useCompany, useResource } from '../company'
@@ -197,8 +197,10 @@ function Points({ report, canEdit, open }: { report: Ready; canEdit: boolean; op
 }
 
 function Table({ report, tab, open }: { report: Ready; tab: Exclude<Tab, 'equity'>; open: (r: StatementRow) => void }) {
-  const { t, fig, money, date, lang } = useI18n()
+  const { t, fig, money, date, lang, share } = useI18n()
   const s = report.statements[tab]
+  // The change stands right after the two columns it compares; the year to date, if any, follows it
+  const compared = s.available[0] && s.available[1]
   return (
     <div className="overflow-x-auto">
       <table className="ledger statement">
@@ -206,9 +208,12 @@ function Table({ report, tab, open }: { report: Ready; tab: Exclude<Tab, 'equity
           <tr>
             <th>{t('line')}</th>
             {s.columns.map((c, i) => (
-              <th key={i} className="amount align-bottom">
-                {c.kind === 'date' ? t('as_at', { date: date(c.end) }) : <>{c.kind === 'ytd' && <span className="block">{t('kind_ytd')}</span>}<span className="block">{date(c.start!)}</span><span className="block">{t('until', { date: date(c.end) })}</span></>}
-              </th>
+              <Fragment key={i}>
+                <th className="amount align-bottom">
+                  {c.kind === 'date' ? t('as_at', { date: date(c.end) }) : <>{c.kind === 'ytd' && <span className="block">{t('kind_ytd')}</span>}<span className="block">{date(c.start!)}</span><span className="block">{t('until', { date: date(c.end) })}</span></>}
+                </th>
+                {i === 1 && compared && <th className="amount align-bottom">{t('change_pct')}</th>}
+              </Fragment>
             ))}
           </tr>
         </thead>
@@ -217,9 +222,12 @@ function Table({ report, tab, open }: { report: Ready; tab: Exclude<Tab, 'equity
             <tr key={r.key} className={`is-${r.kind}`}>
               <td>{r.lines.length ? <button type="button" className="hover:text-palm text-start decoration-dotted underline-offset-4 hover:underline" onClick={() => open(r)}>{r[lang]}</button> : r[lang]}</td>
               {r.values.map((v, i) => (
-                <td key={i} className="amount" title={v ? money(v) : undefined}>
-                  <span>{r.kind === 'heading' ? '' : s.available[i] ? fig(v) : r.kind === 'total' ? t('not_available') : ''}</span>
-                </td>
+                <Fragment key={i}>
+                  <td className="amount" title={v ? money(v) : undefined}>
+                    <span>{r.kind === 'heading' ? '' : s.available[i] ? fig(v) : r.kind === 'total' ? t('not_available') : ''}</span>
+                  </td>
+                  {i === 1 && compared && <td className="amount text-muted text-[13px]">{r.change_pct ? share(r.change_pct) : ''}</td>}
+                </Fragment>
               ))}
             </tr>
           ))}

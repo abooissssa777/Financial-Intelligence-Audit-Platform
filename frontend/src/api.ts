@@ -114,7 +114,7 @@ export type MappedAccount = {
 export type Mapping = { lines: LineInfo[]; accounts: MappedAccount[]; trial_balance?: boolean }
 export type YearOptions = { year: string; periods: { kind: 'annual' | 'half' | 'quarter' | 'ytd' | 'month'; number: number; start: string; end: string; missing: string[]; approved: boolean }[] }
 /** `values` has one amount per column; null means the source cannot support it, which is not zero. */
-export type StatementRow = { key: string; ar: string; en: string; kind: 'heading' | 'line' | 'subtotal' | 'total' | 'warning'; lines: string[]; entries: string[]; values: (string | null)[] }
+export type StatementRow = { key: string; ar: string; en: string; kind: 'heading' | 'line' | 'subtotal' | 'total' | 'warning'; lines: string[]; entries: string[]; values: (string | null)[]; change_pct?: string | null }
 type Column = { kind: 'date' | 'period' | 'ytd'; start?: string; end: string }
 export type StatementTable = { columns: Column[]; rows: StatementRow[]; available: boolean[]; no_other?: boolean }
 export type EquityTable = { columns: { key: string; ar: string; en: string }[]; rows: (Omit<StatementRow, 'values'> & { value: string; cells: Record<string, string> })[] }
