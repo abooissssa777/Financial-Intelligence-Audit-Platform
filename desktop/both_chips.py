@@ -10,12 +10,13 @@ import tempfile
 from pathlib import Path
 
 MERGE = sys.argv[1]
-SYSTEM = "13_0"  # LSMinimumSystemVersion in program.spec
+# The Apple half has to run on LSMinimumSystemVersion in program.spec, the Intel half only on the machine that builds
+SYSTEM = {"arm64": "13_0", "x86_64": "26_0"}
 
 
 def download(package: str, chip: str, to: Path) -> Path:
     subprocess.run(
-        [sys.executable, "-m", "pip", "download", "-q", "--no-deps", "--only-binary", ":all:", "--platform", f"macosx_{SYSTEM}_{chip}",
+        [sys.executable, "-m", "pip", "download", "-q", "--no-deps", "--only-binary", ":all:", "--platform", f"macosx_{SYSTEM[chip]}_{chip}",
          "-d", to, package], check=True,
     )  # fmt: skip
     return next(to.iterdir())
