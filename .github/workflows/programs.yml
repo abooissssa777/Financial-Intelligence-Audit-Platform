@@ -66,9 +66,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # GitHub cancels a job that finds no machine within 15 minutes, so the Apple chip program is asked for on every kind there is
           - { arch: arm64, name: Apple-M, machine: macos-15-intel }
+          - { arch: arm64, name: Apple-M, machine: macos-15 }
+          - { arch: arm64, name: Apple-M, machine: macos-26 }
+          - { arch: arm64, name: Apple-M, machine: xcode-27 }
           - { arch: x86_64, name: Intel, machine: macos-26-intel }
-    runs-on: ${{ matrix.machine }}  # Intel for both: Apple chips are often not to be had. Two kinds, so one queue does not hold up both
+    runs-on: ${{ matrix.machine }}
     env: { TARGET_ARCH: "${{ matrix.arch }}" }
     timeout-minutes: 45
     steps:
@@ -84,7 +88,7 @@ jobs:
         run: |
           pip install ./backend -r desktop/requirements.txt
           lipo -archs "$(python -c 'import sys; print(sys.executable)')"
-      - name: Packages for both chips
+      - name: Packages for the Apple chip, from macOS 13 on
         if: matrix.arch == 'arm64'
         timeout-minutes: 6
         run: |
@@ -120,6 +124,10 @@ jobs:
             codesign --verify "$f" || { echo "not signed: $f"; bad=1; }
             if otool -arch $TARGET_ARCH -L "$f" | tail -n +2 | grep -vE '^[[:space:]]+(@|/usr/lib/|/System/)'; then echo "needs that from outside: $f"; fi
           done < build/files
+          # What would not start on the oldest macOS the program promises, for the log
+          while read -r f; do
+            vtool -arch $TARGET_ARCH -show-build "$f" | awk -v f="$f" '/VERSION_MIN/ { old = 1 } ($1 == "minos" || (old && $1 == "version")) && $2 + 0 > 13 { print "needs macOS " $2 ": " f }'
+          done < build/files
           [ $bad = 0 ]
           du -sh dist/FinPlatform.app $to
       - name: Disk image
@@ -129,16 +137,16 @@ jobs:
           ln -s /Applications disk/Applications
           hdiutil create -volname FinPlatform -srcfolder disk -format UDZO -ov "output/FinPlatform-$VERSION-Mac-${{ matrix.name }}.dmg"
       - uses: actions/upload-artifact@v4
-        with: { name: "mac-${{ matrix.name }}", path: output/*.dmg, compression-level: 0 }
+        with: { name: "mac-${{ matrix.name }}-${{ matrix.machine }}", path: output/*.dmg, compression-level: 0 }
       - name: Install it and use it
-        if: matrix.arch == 'x86_64'
+        if: matrix.arch == 'x86_64' || runner.arch == 'ARM64'
         run: |
           pip install playwright openpyxl pypdf pillow
           playwright install webkit
           python desktop/try_installed.py output/*.dmg
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "evidence-mac-${{ matrix.name }}", path: evidence, if-no-files-found: ignore }
+        with: { name: "evidence-mac-${{ matrix.name }}-${{ matrix.machine }}", path: evidence, if-no-files-found: ignore }
   apple-chip:  # uses the program built above on the machine it is for, once there is one
     needs: mac
     runs-on: macos-26
@@ -148,7 +156,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - uses: actions/download-artifact@v4
-        with: { name: mac-Apple-M, path: output }
+        with: { pattern: mac-Apple-M-*, path: output, merge-multiple: true }
       - name: Install it and use it
         run: |
           pip install playwright openpyxl pypdf pillow "psycopg[binary]"
