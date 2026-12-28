@@ -66,10 +66,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-26, arch: arm64, name: Apple-M }
-          - { runner: xcode-27, arch: arm64, name: Apple-M-second }  # another pool of machines, for when the first is full
-          - { runner: macos-26-intel, arch: x86_64, name: Intel }
-    runs-on: ${{ matrix.runner }}
+          - { arch: arm64, name: Apple-M }
+          - { arch: x86_64, name: Intel }
+    runs-on: macos-26-intel  # for both: machines with an Apple chip are often not to be had
+    env: { TARGET_ARCH: "${{ matrix.arch }}" }
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +83,11 @@ jobs:
       - name: Program
         run: |
           pip install ./backend -r desktop/requirements.txt
+          lipo -archs "$(python -c 'import sys; print(sys.executable)')"
+          if [ $TARGET_ARCH = arm64 ]; then
+            python -m venv build/tools && build/tools/bin/pip install -q delocate
+            python desktop/both_chips.py build/tools/bin/delocate-merge
+          fi
           python desktop/version.py "$VERSION"
           pyinstaller --noconfirm desktop/program.spec
       - name: PostgreSQL
@@ -101,6 +106,16 @@ jobs:
           find $to -type f \( -perm -100 -o -name '*.dylib' -o -name '*.so' \) -exec sh -c 'file -b "$1" | grep -q Mach-O && codesign --force --sign - "$1"' _ {} \; 2>/dev/null
           codesign --force --deep --sign - dist/FinPlatform.app
           codesign --verify --strict dist/FinPlatform.app
+          # Every program file is for this chip, and needs nothing that is not inside or part of macOS
+          find dist/FinPlatform.app -type f -print0 | xargs -0 file | grep Mach-O | sed -E 's/( \(for architecture.*)?:.*//' | sort -u > build/files
+          wc -l build/files
+          bad=0
+          while read -r f; do
+            lipo -archs "$f" | grep -qw $TARGET_ARCH || { echo "not for $TARGET_ARCH: $f"; bad=1; }
+            codesign --verify "$f" || { echo "not signed: $f"; bad=1; }
+            if otool -arch $TARGET_ARCH -L "$f" | tail -n +2 | grep -vE '^[[:space:]]+(@|/usr/lib/|/System/)'; then echo "needs that from outside: $f"; fi
+          done < build/files
+          [ $bad = 0 ]
           du -sh dist/FinPlatform.app $to
       - name: Disk image
         run: |
@@ -111,6 +126,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "mac-${{ matrix.name }}", path: output/*.dmg, compression-level: 0 }
       - name: Install it and use it
+        if: matrix.arch == 'x86_64'
         run: |
           pip install playwright openpyxl pypdf pillow
           playwright install webkit
@@ -118,3 +134,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "evidence-mac-${{ matrix.name }}", path: evidence, if-no-files-found: ignore }
+  apple-chip:  # uses the program built above on the machine it is for, once there is one
+    needs: mac
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/download-artifact@v4
+        with: { name: mac-Apple-M, path: output }
+      - name: Install it and use it
+        run: |
+          pip install playwright openpyxl pypdf pillow "psycopg[binary]"
+          playwright install webkit
+          python desktop/try_installed.py output/*.dmg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: evidence-mac-Apple-M, path: evidence, if-no-files-found: ignore }

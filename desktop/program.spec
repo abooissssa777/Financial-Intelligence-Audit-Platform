@@ -21,6 +21,7 @@ a = Analysis(
 exe = EXE(
     PYZ(a.pure), a.scripts, exclude_binaries=True, name="FinPlatform", console=False,
     icon="icon.icns" if MAC else "icon.ico", version=None if MAC else "version.txt",
+    target_arch=os.environ.get("TARGET_ARCH"),  # the Apple chip program is built on an Intel Mac
 )
 files = COLLECT(exe, a.binaries, a.datas, name="FinPlatform")
 if MAC:
