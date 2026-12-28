@@ -62,12 +62,12 @@ export function UploadModal({ onClose, start = 'trial_balance' }: { onClose: () 
           {IMPORT_KINDS.map((k) => <option key={k} value={k}>{t(`kind_${k}`)}</option>)}
         </Select>
       </Field>
-      <Field label={t('choose_file')} hint={`${t('file_hint')}${kind === 'chart_of_accounts' ? `. ${t('chart_any')}` : kind === 'trial_balance' ? '' : `. ${t('partners_any')}`}`}>
+      <Field label={t('choose_file')} hint={`${t('file_hint')}${kind === 'chart_of_accounts' ? `. ${t('chart_any')}` : kind === 'trial_balance' ? '' : `. ${t(kind === 'customer_ageing' ? 'ageing_any' : 'partners_any')}`}`}>
         <Input name="file" type="file" required accept=".xlsx,.xlsm,.xls,.csv,.txt,.tsv,.xml,.html,.htm" />
       </Field>
       <div className="bg-palm-soft space-y-2 rounded-md px-4 py-3 text-sm">
         <p className="font-medium">{t('template_title')}</p>
-        <p>{t(kind === 'chart_of_accounts' ? 'template_chart' : kind === 'trial_balance' ? 'template_tb' : 'template_partners')}</p>
+        <p>{t(kind === 'chart_of_accounts' ? 'template_chart' : kind === 'trial_balance' ? 'template_tb' : kind === 'customer_ageing' ? 'template_ageing' : 'template_partners')}</p>
         <TemplateLink kind={kind} />
       </div>
     </FormModal>

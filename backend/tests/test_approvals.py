@@ -109,7 +109,7 @@ def test_approved_statements_stay_as_they_were(books):  # noqa: F811
     url = f"{w.path}/statements/approval/{a['id']}/undo"
     assert code(w.acc("POST", url, 403, json={"reason": "one more entry"})) == "forbidden"
     w.mgr("POST", url, json={"reason": "one more entry"})
-    assert code(w.mgr("POST", url, 409, json={"reason": "one more entry"})) == "entry_cancelled"
+    assert code(w.mgr("POST", url, 409, json={"reason": "one more entry"})) == "approval_undone"
     open_ = report(w.exe, w)
     assert "approval" not in open_ and row(open_, "position", "tax_receivable")[0]
     w.mgr("POST", f"{w.path}/imports/{batch['id']}/undo", 201, json={"reason": "approved by mistake"})

@@ -23,6 +23,7 @@ tr, section, .whole { break-inside: avoid } thead { display: table-header-group 
 .file-pdf .statement { font-size: 12px } .file-pdf .statement th { font-size: 11px; padding-block: 4px } .file-pdf .statement td { padding: 2.5px 14px; line-height: 1.45 }
 .file-pdf .statement .is-heading td { font-size: 12.5px; padding-top: 5px } .file-pdf .statement .is-line td:first-child { padding-inline-start: 28px }
 .file-pdf .sheet > .relative { border-top: 3px solid var(--color-palm); padding-block: 14px 12px }
+.file-pdf .dense .ledger td { padding: 3.5px 10px; line-height: 1.4 } .file-pdf .dense .ledger th { padding: 4px 10px; font-size: 11px }
 .file-pdf .lying { zoom: .75 }
 .file-pdf .overflow-x-auto { overflow: visible } .file-pdf .shadow-card { box-shadow: none }
 @media print { .screen-only { display: none !important } }
@@ -115,7 +116,7 @@ type Choice = { kind: 'pdf' | 'html'; names: boolean }
  * the same components the program shows, then packed with its styles, letters and logo.
  */
 export function ReportFiles<T>({ report, kinds, title, start, end, path, names, draw }: {
-  report: 'statements' | 'dashboard'; kinds: ('pdf' | 'html')[]; title: string; start: string; end: string; path: string
+  report: 'statements' | 'dashboard' | 'zakat' | 'doubtful_debts'; kinds: ('pdf' | 'html')[]; title: string; start: string; end: string; path: string
   /** Whether the data names customers or suppliers, which not everyone who gets the file should see */
   names?: (data: T) => boolean; draw: (data: T, choice: Choice) => ReactNode
 }) {

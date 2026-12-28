@@ -50,3 +50,9 @@ def approved_report(db: Session, books: Books, a: StatementApproval) -> dict:
     now = build(books, a.starts, a.as_of, a.compare)
     same = now is not None and not now["blocked"] and jsonable_encoder(now["statements"]) == a.report["statements"]
     return a.report | {"approval": out(db, a) | {"changed": not same}}
+
+
+def state(db: Session, books: Books, start: date, end: date) -> str | None:
+    """Approved, or changed when the books have moved on since. None: the statements are not approved."""
+    a = active(db, books.company.id, start, end)
+    return a and ("changed" if approved_report(db, books, a)["approval"]["changed"] else "approved")

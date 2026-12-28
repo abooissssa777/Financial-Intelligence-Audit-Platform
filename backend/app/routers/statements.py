@@ -137,9 +137,13 @@ def _built(db: Session, s: Scope, start: date, end: date, compare: str, every_li
 
 @router.get("/statements")
 def statements(
-    start: date, end: date, compare: Compare = "year_end", s: Scope = Depends(in_company("read")), db: Session = Depends(get_db)):
-    """The statements of a period: as approved once they are, whatever comparison is asked for, and from the books until then."""
-    if a := approvals.active(db, s.company.id, start, end):
+    start: date, end: date, compare: Compare = "year_end", live: bool = False, s: Scope = Depends(in_company("read")), db: Session = Depends(get_db),
+):  # fmt: skip
+    """The statements of a period: as approved once they are, whatever comparison is asked for, and from the books until then.
+
+    `live`: from the books in any case, for the accounts behind the analysis and the dashboard.
+    """
+    if not live and (a := approvals.active(db, s.company.id, start, end)):
         return approvals.approved_report(db, Books(db, s.company), a)
     return _built(db, s, start, end, compare)[1]
 
@@ -197,7 +201,7 @@ def undo_approval(
     if not a:
         raise fail(404, "not_found")
     if a.cancelled_at:
-        raise fail(409, "entry_cancelled")
+        raise fail(409, "approval_undone")
     a.cancelled_at, a.cancelled_by, a.cancel_reason = datetime.now(UTC), s.user.id, body.reason
     audit.record(
         db, request, "statements.undo_approval", "statement_approval", a.id, user_id=s.user.id, company_id=s.company.id, reason=body.reason,

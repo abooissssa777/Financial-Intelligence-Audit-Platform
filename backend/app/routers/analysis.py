@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import approvals, audit
 from ..analysis import build_analysis
 from ..analysis_file import analysis_workbook
 from ..brand import brand_of
@@ -28,7 +28,8 @@ def _built(db: Session, s: Scope, start: date, end: date, method: Method) -> tup
     books = Books(db, s.company)
     if (found := build_analysis(books, start, end, method, s.role in PERMISSIONS["read_imports"])) is None:
         raise fail(404, "no_statement_data")
-    return books, found
+    approval = None if found["blocked"] else approvals.state(db, books, start, end)
+    return books, found | {"approval": approval, "final": found["final"] or approval == "approved"}
 
 
 @router.get("")

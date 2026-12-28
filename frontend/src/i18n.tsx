@@ -52,6 +52,7 @@ function build(lang: Lang, arabicDigits: boolean, cents: boolean) {
     if (name === 'currency') return currency.of(String(v)) ?? String(v)
     if (name === 'type' && has(`type_${v}`)) return t(`type_${v}` as Key)
     if (typeof v === 'string' && /^-?\d+\.\d{2,4}$/.test(v) && !['value', 'from', 'to'].includes(name)) return money(v)
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !['value', 'from', 'to'].includes(name)) return greg.format(new Date(v))
     return String(v ?? '')
   }
   /** Name of a class such as "asset", "asset_current" or "asset_current_contra" */
@@ -65,6 +66,9 @@ function build(lang: Lang, arabicDigits: boolean, cents: boolean) {
     messages[lang][key].replace(/\{(\w+)\}/g, (_, p: string) => show(p, params?.[p]))
   return {
     lang, digits, t, cls, money, fig, local, compact, share, measure, plain, cents, count: (n: number) => count.format(n),
+    /** Days overdue, in words */
+    band: (b: { first: number | null; last: number | null }) =>
+      b.first === null ? t(b.last === null ? 'f_not_due' : 'band_until', { last: b.last }) : b.last === null ? t('band_over', { before: b.first - 1 }) : t('band_days', { first: b.first, last: b.last }),
     monthName: (d: string) => month.format(new Date(d)),
     date: (d: string) => greg.format(new Date(d)),
     hijri: (d: string) => hijri.format(new Date(d)),

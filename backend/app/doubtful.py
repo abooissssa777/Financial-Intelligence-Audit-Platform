@@ -6,6 +6,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .doubtful_file import explained
 from .engine import doubtful as dd
 from .engine.ageing import CONTROL_LINE
 from .engine.numbers import money
@@ -119,7 +120,7 @@ def build(books: Books, end: date, inputs: dict) -> dict | None:
             for n, b, a, r in sorted(ageing.lines, key=lambda x: -x[1])
         ],
         "total": money(total), "credits": money(e.credits), "owed": money(e.total), "control": money(control), "recorded": money(recorded), "result": result,
-        "source": inputs.get("source"),
+        "source": inputs.get("source"), "rules": [{"ar": a, "en": e} for a, e in explained(method)] if method else [],
     }  # fmt: skip
 
 

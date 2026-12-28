@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, CalendarDays, ChartNoAxesCombined, Database, FileSpreadsheet, FileUp, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, Palette, Power, ScrollText, Settings } from 'lucide-react'
+import { BookOpen, CalendarDays, Calculator, ChartNoAxesCombined, Database, FileSpreadsheet, FileUp, HandCoins, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, Palette, Power, ScrollText, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { api, ApiError, type Company, type Me, queryClient } from './api'
@@ -14,6 +14,7 @@ import { AuditLog } from './pages/AuditLog'
 import { Dashboard } from './pages/Dashboard'
 import { BrandPage } from './pages/BrandPage'
 import { DesktopStart } from './pages/Desktop'
+import { DoubtfulDebtsPage } from './pages/DoubtfulDebts'
 import { ImportDetail } from './pages/ImportDetail'
 import { Imports } from './pages/Imports'
 import { Login, Password } from './pages/Login'
@@ -22,6 +23,7 @@ import { Periods } from './pages/Periods'
 import { StatementLines } from './pages/StatementLines'
 import { Statements } from './pages/Statements'
 import { TrialBalanceDetail, TrialBalances } from './pages/TrialBalances'
+import { ZakatPage } from './pages/Zakat'
 import { Empty, ErrorNotice, Select } from './ui'
 
 export default function App() {
@@ -72,6 +74,8 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
       company && ['/', t('nav_dashboard'), LayoutDashboard],
       company && ['/statements', t('nav_statements'), FileSpreadsheet],
       company && ['/analysis', t('nav_analysis'), ChartNoAxesCombined],
+      company && ['/zakat', t('nav_zakat'), Calculator],
+      sees && ['/doubtful-debts', t('nav_doubtful'), HandCoins],
     ]],
     ['group_data', [
       sees && ['/imports', t('nav_imports'), FileUp],
@@ -170,6 +174,8 @@ function CompanyRoutes({ role }: { role: Company['role'] }) {
     <Routes>
       <Route path="/" element={<Dashboard />} />
       <Route path="/analysis" element={<Analysis />} />
+      <Route path="/zakat" element={<ZakatPage />} />
+      {role !== 'executive' && <Route path="/doubtful-debts" element={<DoubtfulDebtsPage />} />}
       <Route path="/overview" element={<Overview />} />
       <Route path="/trial-balances" element={<TrialBalances />} />
       <Route path="/trial-balances/:id" element={<TrialBalanceDetail />} />

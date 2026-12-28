@@ -167,7 +167,7 @@ class SpecificIn(BaseModel):
 class DoubtfulIn(BaseModel):
     end: date
     method: Literal["experience", "history"]
-    rates: dict[Annotated[str, Field(max_length=20)], Percent | None] = Field({}, max_length=12)
+    rates: dict[Annotated[str, Field(max_length=20)], Percent | None] | None = Field(None, max_length=12)  # left out: as they were
     after_default: Percent | None = None
     forward: Annotated[Decimal, Field(ge=-100, le=1000, max_digits=8, decimal_places=4)] | None = None
     specific: list[SpecificIn] = Field([], max_length=500)
@@ -189,7 +189,7 @@ def save_doubtful(body: DoubtfulIn, request: Request, s: Scope = Depends(in_comp
     now = _built(db, s, "doubtful_debts", body.end)
     known = {b["key"] for b in now["bands"]}
     names = [x.name for x in body.specific]
-    if set(body.rates) - known or len(set(names)) != len(names) or set(names) - {c["name"] for c in now["customers"] if Decimal(c["balance"]) > 0}:
+    if set(body.rates or {}) - known or len(set(names)) != len(names) or set(names) - {c["name"] for c in now["customers"] if Decimal(c["balance"]) > 0}:
         raise fail(422, "doubtful_invalid")
     plain = lambda x: None if x is None else format(x.normalize(), "f")
     row = _saved(db, s.company.id, "doubtful_debts", body.end)
@@ -199,7 +199,8 @@ def save_doubtful(body: DoubtfulIn, request: Request, s: Scope = Depends(in_comp
         "method": body.method, "specific": [{"name": x.name, "rate": plain(x.rate), "note": x.note} for x in body.specific], "source": body.source or None,
     }  # fmt: skip
     if body.method == "experience":
-        inputs["rates"] = {k: plain(v) for k, v in body.rates.items() if v is not None}
+        if body.rates is not None:
+            inputs["rates"] = {k: plain(v) for k, v in body.rates.items() if v is not None}
     else:
         inputs |= {"after_default": plain(body.after_default), "forward": plain(body.forward)}
     _save(db, request, s, "doubtful_debts", body.end, inputs)

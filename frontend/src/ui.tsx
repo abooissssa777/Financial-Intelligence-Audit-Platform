@@ -113,7 +113,7 @@ export const Badge = ({ tone = 'grey', children }: { tone?: keyof typeof TONES; 
 )
 export function StatusBadge({ status }: { status: Status }) {
   const { t } = useI18n()
-  const tone = ({ posted: 'green', submitted: 'amber', draft: 'grey', uploaded: 'grey', superseded: 'grey', cancelled: 'grey' } as const)[status]
+  const tone = ({ posted: 'green', submitted: 'amber', draft: 'grey', uploaded: 'grey', superseded: 'grey', undone: 'amber', cancelled: 'grey' } as const)[status]
   return <Badge tone={tone}>{t(`st_${status}` as Key)}</Badge>
 }
 
@@ -155,7 +155,7 @@ export function FormModal({
         {children}
         <ErrorNotice error={m.error} />
         <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>{t(readOnly ? 'close' : 'cancel')}</Button>
+          <Button onClick={onClose}>{t(readOnly ? 'close' : look === 'danger' ? 'go_back' : 'cancel')}</Button>
           {!readOnly && <Button type="submit" look={look} disabled={m.isPending}>{submit ?? t('save')}</Button>}
         </div>
       </form>

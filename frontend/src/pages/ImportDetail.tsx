@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { Download } from 'lucide-react'
+import { Download, Undo2 } from 'lucide-react'
 import { useState } from 'react'
-import { useLocation, useParams } from 'react-router'
+import { useLocation, useNavigate, useParams } from 'react-router'
 import { ACCOUNT_TYPES, api, type Batch, type Issue, type Mapping as LineMapping, type Preview, type Row } from '../api'
 import { useCompany, useResource, useYears } from '../company'
 import { useI18n } from '../i18n'
@@ -16,9 +16,9 @@ const REPEATED = ['total_row', 'label_row', 'summary_account']
 const FIELD_ORDER = [
   'code', 'code_name', 'name', 'name_ar', 'name_en', 'type', 'group', 'line', 'parent_code', 'level', 'opening_debit', 'opening_credit', 'opening_balance',
   'movement_debit', 'movement_credit', 'closing_debit', 'closing_credit', 'closing_balance',
-  'partner', 'balance', 'balance_debit', 'balance_credit',
+  'partner', 'not_due', ...Array.from({ length: 10 }, (_, i) => `band${i + 1}`), 'total', 'balance', 'balance_debit', 'balance_credit',
 ]
-const AMOUNT = /^(opening|movement|closing)_|^balance/
+const AMOUNT = /^(opening|movement|closing)_|^balance|^not_due$|^band|^total$/
 
 function useIssueText() {
   const { t, coded } = useI18n()
@@ -28,12 +28,22 @@ function useIssueText() {
   }
 }
 
+/** A column of days overdue is called what the file calls it. */
+function useFieldTitle(b: Batch) {
+  const { t, band } = useI18n()
+  return (f: string) => {
+    const found = f === 'not_due' ? undefined : b.bands?.find((x) => x.field === f)
+    return found ? band(found) : t(`f_${f}` as Key)
+  }
+}
+
 export function ImportDetail() {
   const { id } = useParams()
   const { t, time } = useI18n()
-  const { base, canPrepare } = useCompany()
+  const { base, canPrepare, canApprove } = useCompany()
   const q = useResource<Batch>(`/imports/${id}`)
   const [remap, setRemap] = useState(false)
+  const [undoing, setUndoing] = useState(false)
   const repeated = (useLocation().state as { repeated?: boolean } | null)?.repeated
   return (
     <Load q={q}>
@@ -45,7 +55,12 @@ export function ImportDetail() {
           <Page
             title={b.filename}
             sub={<span className="flex flex-wrap items-center gap-2">{t(`kind_${b.kind}`)} <StatusBadge status={b.status} /></span>}
-            actions={<a className={linkLook.plain} href={`/api${base}/imports/${b.id}/file`}><Download className="size-4" />{t('download_original')}</a>}
+            actions={
+              <>
+                {canApprove && b.status === 'posted' && b.kind !== 'chart_of_accounts' && <Button look="danger" onClick={() => setUndoing(true)}><Undo2 className="size-4" />{t('undo_approval')}</Button>}
+                <a className={linkLook.plain} href={`/api${base}/imports/${b.id}/file`}><Download className="size-4" />{t('download_original')}</a>
+              </>
+            }
           >
             {(b.status === 'uploaded' || b.status === 'draft' || b.status === 'submitted') && (
               <ol className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
@@ -57,6 +72,7 @@ export function ImportDetail() {
             {repeated && b.status === 'uploaded' && <Notice tone="warn">{t('uploaded_before')}</Notice>}
             {b.decision_note && <Notice tone={b.status === 'draft' ? 'warn' : 'info'}>{t('note')}: {b.decision_note}</Notice>}
             {mapping ? <Mapping b={b} done={() => setRemap(false)} /> : b.summary && <Review b={b} remap={() => setRemap(true)} />}
+            {undoing && <UndoImport id={b.id} onClose={() => setUndoing(false)} />}
             <dl className="text-muted flex flex-wrap gap-x-8 gap-y-1 text-xs">
               {people.map(([k, who, at]) => <div key={k}><dt className="inline">{t(k)}: </dt><dd className="inline">{who}، {time(at!)}</dd></div>)}
               <div title={b.sha256}><dt className="inline">{t('fingerprint')}: </dt><dd className="inline" dir="ltr">{b.sha256.slice(0, 16)}</dd></div>
@@ -65,6 +81,24 @@ export function ImportDetail() {
         )
       }}
     </Load>
+  )
+}
+
+/** Takes approved balances out of the reports and opens a draft with the same rows, to correct or cancel. */
+export function UndoImport({ id, onClose }: { id: string; onClose: () => void }) {
+  const { t } = useI18n()
+  const { base } = useCompany()
+  const navigate = useNavigate()
+  return (
+    <FormModal
+      title={t('undo_approval')} submit={t('undo_approval')} look="danger" onClose={onClose}
+      onSubmit={async (f) => {
+        const draft = await api<Batch>('POST', `${base}/imports/${id}/undo`, { reason: f.get('reason') })
+        navigate(`/imports/${draft.id}`)
+      }}
+    >
+      <p className="text-sm">{t('undo_import_body')}</p><ReasonField />
+    </FormModal>
   )
 }
 
@@ -138,7 +172,7 @@ function Columns({ b, p, initial, done }: { b: Batch; p: Preview; initial: Recor
   return (
     <>
       <Card>
-        <p className="text-muted px-4 pt-4 pb-3 text-sm">{t('map_intro')} {dated && t('signed_hint')}</p>
+        <p className="text-muted px-4 pt-4 pb-3 text-sm">{t('map_intro')} {b.kind === 'customer_ageing' ? t('ageing_hint') : dated && t('signed_hint')}</p>
         {!!unclear.length && <div className="px-4 pb-3"><Notice tone="warn">{t('ambiguous')}</Notice></div>}
         <div className="overflow-x-auto">
           <table className="ledger">
@@ -225,6 +259,7 @@ function Review({ b, remap }: { b: Batch; remap: () => void }) {
   const { t, money, count } = useI18n()
   const text = useIssueText()
   const { base, canPrepare } = useCompany()
+  const title = useFieldTitle(b)
   const s = b.summary!
   const editable = canPrepare && b.status === 'draft'
   const [show, setShow] = useState<Show>(s.errors ? 'errors' : 'all')
@@ -239,7 +274,7 @@ function Review({ b, remap }: { b: Batch; remap: () => void }) {
   return (
     <>
       {b.status === 'submitted' && <Approval b={b} />}
-      {s.totals.closing && b.kind.endsWith('_balances') && (
+      {s.totals.closing && /^(customer|supplier)_/.test(b.kind) && (
         <Card className="flex flex-wrap gap-x-10 gap-y-2 px-4 py-3 text-sm">
           {([['debit_balances', s.totals.closing.debit], ['credit_balances', s.totals.closing.credit], ['net_balance', s.totals.closing.difference]] as const).map(([k, v]) => <span key={k}>{t(k)}: <strong className="tabular-nums">{money(v)}</strong></span>)}
         </Card>
@@ -274,7 +309,7 @@ function Review({ b, remap }: { b: Batch; remap: () => void }) {
             <>
               <div className="overflow-x-auto">
                 <table className="ledger">
-                  <thead><tr><th>{t('row')}</th>{fields.map((f) => <th key={f} className={AMOUNT.test(f) ? 'amount' : ''}>{t(`f_${f}` as Key)}</th>)}<th>{t('issues')}</th>{editable && <th />}</tr></thead>
+                  <thead><tr><th>{t('row')}</th>{fields.map((f) => <th key={f} className={AMOUNT.test(f) ? 'amount' : ''}>{title(f)}</th>)}<th>{t('issues')}</th>{editable && <th />}</tr></thead>
                   <tbody>
                     {d.rows.map((r) => (
                       <tr key={r.id} className={r.excluded ? 'text-muted' : ''}>
@@ -332,13 +367,14 @@ function Review({ b, remap }: { b: Batch; remap: () => void }) {
 function Correct({ b, row, fields, onClose }: { b: Batch; row: Row; fields: string[]; onClose: () => void }) {
   const { t, count } = useI18n()
   const { base } = useCompany()
+  const title = useFieldTitle(b)
   const [field, setField] = useState(() => row.issues.find((i) => i.field && fields.includes(i.field))?.field ?? fields[0])
   return (
     <FormModal
       title={`${t('correct_value')}: ${t('row')} ${count(row.row_no)}`} onClose={onClose}
       onSubmit={(f) => api('PATCH', `${base}/imports/${b.id}/rows/${row.id}`, { field, value: f.get('value'), reason: f.get('reason') })}
     >
-      <Field label={t('field')}><Select value={field} onChange={(e) => setField(e.target.value)}>{fields.map((f) => <option key={f} value={f}>{t(`f_${f}` as Key)}</option>)}</Select></Field>
+      <Field label={t('field')}><Select value={field} onChange={(e) => setField(e.target.value)}>{fields.map((f) => <option key={f} value={f}>{title(f)}</option>)}</Select></Field>
       <p className="text-sm">{t('source_value')}: <bdi className="font-medium">{(row.source[field] ?? row.values[field]) || '—'}</bdi></p>
       <Field label={t('new_value')}><Input key={field} name="value" defaultValue={row.values[field]} maxLength={500} dir="auto" autoComplete="off" /></Field>
       <ReasonField />

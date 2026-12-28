@@ -64,9 +64,9 @@ export type Account = {
   section: string | null; is_contra: boolean; group_name: string | null; unclassified: boolean; parent_code: string | null; is_active: boolean
 }
 export type Issue = { code: string; severity: 'error' | 'warning' | 'info'; field: string | null; params: Record<string, unknown> }
-export type Kind = 'trial_balance' | 'chart_of_accounts' | 'customer_balances' | 'supplier_balances'
-export const IMPORT_KINDS: Kind[] = ['trial_balance', 'chart_of_accounts', 'customer_balances', 'supplier_balances']
-export type Status = 'uploaded' | 'draft' | 'submitted' | 'posted' | 'superseded' | 'cancelled'
+export type Kind = 'trial_balance' | 'chart_of_accounts' | 'customer_balances' | 'supplier_balances' | 'customer_ageing'
+export const IMPORT_KINDS: Kind[] = ['trial_balance', 'chart_of_accounts', 'customer_balances', 'supplier_balances', 'customer_ageing']
+export type Status = 'uploaded' | 'draft' | 'submitted' | 'posted' | 'superseded' | 'undone' | 'cancelled'
 export type Totals = Partial<Record<'opening' | 'movement' | 'closing', { debit: string; credit: string; difference: string }>>
 export type Summary = {
   rows: number; excluded: number; accounts: number; errors: number; warnings: number; issues: Issue[]
@@ -79,7 +79,10 @@ export type Batch = {
   create_missing_accounts: boolean; summary: Summary | null; created_by: string; created_by_id: string; created_at: string
   submitted_by: string | null; submitted_by_id: string | null; submitted_at: string | null; decided_by: string | null
   decided_at: string | null; decision_note: string | null; replaces: string | null; uploaded_before?: boolean
+  bands: (Band & { field: string; label: string })[] | null
 }
+/** Days overdue. `first` of null is not due yet; `last` of null has no end. */
+export type Band = { first: number | null; last: number | null }
 export type BatchItem = {
   id: string; kind: Kind; status: Status; filename: string; created_at: string; created_by: string
   period_end: string | null; errors: number | null; warnings: number | null
@@ -109,7 +112,7 @@ export type MappedAccount = {
 }
 /** `trial_balance` is false before the first approved one, when it is not known which accounts carry balances. */
 export type Mapping = { lines: LineInfo[]; accounts: MappedAccount[]; trial_balance?: boolean }
-export type YearOptions = { year: string; periods: { kind: 'annual' | 'half' | 'quarter' | 'ytd' | 'month'; number: number; start: string; end: string; missing: string[] }[] }
+export type YearOptions = { year: string; periods: { kind: 'annual' | 'half' | 'quarter' | 'ytd' | 'month'; number: number; start: string; end: string; missing: string[]; approved: boolean }[] }
 /** `values` has one amount per column; null means the source cannot support it, which is not zero. */
 export type StatementRow = { key: string; ar: string; en: string; kind: 'heading' | 'line' | 'subtotal' | 'total' | 'warning'; lines: string[]; entries: string[]; values: (string | null)[] }
 type Column = { kind: 'date' | 'period' | 'ytd'; start?: string; end: string }
@@ -135,6 +138,7 @@ export type ComparedRow = Text & {
 type TrendValues = Record<'revenue' | 'gross_profit' | 'operating_profit' | 'net_profit', string> | null
 type AnalysisHead = {
   start: string; end: string; compare_start: string; compare_end: string; currency: string; final: boolean; issues: Issue[]; average: boolean; annualise: boolean
+  approval: 'approved' | 'changed' | null
 }
 export type AnalysisData = {
   blocked: false; compared: boolean; months: number; groups: (Text & { key: string })[]; headline: Headline[]; ratios: Ratio[]
@@ -163,4 +167,40 @@ export type Statements = ReportHead & ({ blocked: true; unmapped: Unmapped[] } |
   statements: Record<'position' | 'profit' | 'comprehensive' | 'cash_flows', StatementTable> & { equity: { columns: Column[]; tables: (EquityTable | null)[] } }
   accounts: DetailAccount[]; entries: Entry[]; questions: Question[]
   partner_splits: { kind: 'customer_balances' | 'supplier_balances'; net: string; moved: { line: string; amount: string }[] }[]
+  /** Present once approved: the figures are then those of that day. `changed` says the books give something else now. */
+  approval?: Approval
 })
+export type Approval = { id: string; by: string; at: string; note: string | null; compare: 'year_end' | 'last_year'; changed: boolean }
+
+type Edited = { updated_by: string | null; updated_at: string | null }
+export type Treatment = 'deduct' | 'keep' | 'equity' | 'long' | 'current'
+export type ZakatItem = Text & {
+  key: string; block: 'non_current_assets' | 'current_assets' | 'equity' | 'allowance' | 'non_current_liabilities' | 'current_liabilities'; amount: string
+  accounts: { code: string | null; name_ar: string | null; name_en: string | null; batch_id: string | null; source_row_id: string | null; amount: string }[]
+  options: Treatment[]; proposed: Treatment | null; article: string; treatment: Treatment | null; part: string | null; note: string | null
+  /** `changed`: a decision exists, about another amount */
+  confirmed: boolean; changed: boolean; nature: Treatment
+}
+export type Adjustment = { label: string; account: string | null; effect: 'add' | 'less'; amount: string }
+export type ZakatPartner = { name: string; share: string; saudi: boolean }
+type ZakatHead = { start: string; end: string; whole: boolean; days: number; currency: string }
+export type ZakatReady = ZakatHead & Edited & {
+  blocked: 0; final: boolean; open: { items: number; adjustments: boolean; partners: boolean }; items: ZakatItem[]; profit: string
+  adjustments: Adjustment[]; no_adjustments: boolean; adjustments_total: string; partners: 'saudi' | ZakatPartner[] | null; saudi_share: string | null
+  result: { zakat: string; final: string; saudi_base: string; limit: string } | null
+  steps: (Text & { key: string; article: string; why_ar: string; why_en: string; value: string | null })[]; notes: Text[]; rules: Text[]; sources: (Text & { url: string })[]
+  recorded: { payable: string; expense: string }; expenses: { code: string; name_ar: string | null; name_en: string | null; amount: string }[]
+}
+export type Zakat = ZakatReady | (ZakatHead & { blocked: number; final: false })
+export type DoubtfulDebts = Edited & {
+  end: string; currency: string; final: boolean; issues: Issue[]; method: 'experience' | 'history' | null
+  bands: (Band & { label: string; key: string; amount: string; rate: string | null; allowance: string | null })[]
+  specific: { name: string; balance: string; rate: string; note: string; allowance: string }[]; open: string[]; after_default: string | null; forward: string | null
+  history: {
+    tables: string[]; months: { from: string; to: string; steps: { owed: string; moved: string }[] }[]
+    steps: { owed: string; moved: string; rate: string | null }[]; missing: number[]
+  } | null
+  customers: { name: string; balance: string; amounts: string[]; batch_id: string; source_row_id: string }[]
+  total: string; credits: string; owed: string; control: string | null; recorded: string | null
+  result: { needed: string; recorded: string; difference: string } | null; source: string | null; rules: Text[]
+}

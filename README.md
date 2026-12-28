@@ -2,7 +2,7 @@
 
 Bilingual (Arabic and English) platform that turns accounting data into validated, traceable figures.
 **Built**: database, sign-in and roles, Excel/CSV import, chart of accounts and trial balance validation, account mapping,
-financial statements, financial analysis and a dashboard. The Odoo link, budgets, audit tests and the AI analyst come in later phases.
+financial statements and their approval, financial analysis, a dashboard, and the zakat and doubtful debts calculations. The Odoo link, budgets, audit tests and the AI analyst come in later phases.
 
 ## On one computer, Windows or Mac
 
@@ -59,7 +59,8 @@ take database backups (`docker compose exec db pg_dump -U fin -Fc fin > backup.d
 3. **Review.** The engine reports errors (which block) and warnings (which inform). Corrections and exclusions need a
    reason and never touch the source cell.
 4. **Approve.** A financial manager posts it. Posted figures cannot be edited; replacing a period needs explicit
-   authorization and keeps the earlier version.
+   authorization and keeps the earlier version. *Undo approval* asks for a reason, takes the balances out of every report,
+   keeps them as history and opens a draft with the same rows, to correct or cancel.
 
 ## How a chart of accounts gets in
 
@@ -116,6 +117,30 @@ the same period last year. Every figure opens to its accounts and the source row
 method and must end at the cash balance. The rules are in `backend/app/engine/statements.py`, the lines in `lines.py`,
 the results in [docs/statements-test-report.md](docs/statements-test-report.md).
 
+### Approval
+
+A financial manager approves the statements of a period. The figures and both Excel files are then kept as they stand,
+with the approver's name and the date (`backend/app/approvals.py`). Errors stop it; other open points have to be accepted
+by hand and are recorded. Trial balances and lists behind approved statements cannot be undone or replaced until that
+approval is undone, which asks for a reason. If accounts, answers or explanations change afterwards, the page keeps showing the
+approved figures and says that the books have moved on. The dashboard and the analysis always read the books, and say so.
+
+## Zakat and doubtful debts
+
+Both are calculations only and post nothing. Each downloads as Excel, with live formulas, and as PDF, with every step explained.
+
+- **Zakat** (`engine/zakat.py`) follows the collection regulation of Ministerial Resolution 1007 (1445H) for years starting from
+  2024. Each row of the financial position gets a proposed treatment with its article; items the books cannot settle get
+  none. Nothing is calculated until a person confirms every row, the profit adjustments and the partners. If an amount changes,
+  its row has to be confirmed again. Non-Saudi partners are left out by their share; income tax is not calculated.
+- **Doubtful debts** (`engine/doubtful.py`) needs the *Customer ageing* import: any system's aged receivable report, or the
+  template. Its total must equal the customers in the trial balance. Rates are typed from experience, or worked out
+  from ageings of consecutive months (roll rates, times a loss after default and a forward-looking adjustment the user enters).
+  Single customers can have a rate of their own. The result is compared with the allowance in the books, and the ageing
+  fills its note in the statements' Excel file.
+
+Results are in [docs/approvals-zakat-doubtful-test-report.md](docs/approvals-zakat-doubtful-test-report.md).
+
 ## How the analysis is made
 
 The dashboard and the analysis page read the same posted balances as the statements, and compare with the same period last
@@ -138,6 +163,7 @@ Results are in [docs/analysis-test-report.md](docs/analysis-test-report.md).
   figures behind each chart and the formula behind each ratio. It asks whether to name customers and suppliers.
 - Files are drawn by the same components as the screen (`frontend/src/report.tsx`), so the figures are the same. The installed
   program prints them to PDF out of sight; on a server the browser's print window does it.
+- **Dashboard cards** can be moved by dragging or with arrows. The order is kept per user and company, and its files follow it.
 - *Company identity* holds a logo and two colours per company, first taken from the logo. `backend/app/engine/colours.py`
   darkens them where text needs it and picks chart colours that colour-blind readers can tell apart. Green, amber and red for
   good, warning and bad do not change.

@@ -246,6 +246,44 @@ def files(page, save):
     assert not re.search(r"""(src|href)=["']?(http|/)|url\(["']?(http|/)""", text), "the page needs something outside it"
 
 
+def decisions(page, save):
+    """The dashboard's order, statements approved and reopened, and the zakat with its report."""
+    from pypdf import PdfReader
+
+    page.get_by_role("link", name="لوحة المؤشرات").click()
+    order = lambda: page.locator("[data-card]").evaluate_all("cards => cards.map((c) => c.dataset.card)")
+    expect(page.locator("[data-card=ratios]")).to_be_visible(timeout=30_000)
+    before = order()
+    page.get_by_role("button", name="ترتيب البطاقات").click()
+    page.get_by_role("button", name=re.compile("^تأخير: الإيرادات")).click()
+    page.get_by_role("button", name="تم", exact=True).click()
+    expect(page.get_by_role("button", name="ترتيب البطاقات")).to_be_visible(timeout=30_000)
+    page.reload()
+    expect(page.locator("[data-card=ratios]")).to_be_visible(timeout=30_000)
+    assert order()[:2] == [before[1], before[0]], order()
+
+    page.get_by_role("link", name="القوائم المالية", exact=True).first.click()
+    page.get_by_role("button", name="اعتماد القوائم").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator("[name=accept]").check()
+    dialog.get_by_role("button", name="اعتماد القوائم").click()
+    expect(page.get_by_text(re.compile("اعتمدها محمد")).first).to_be_visible(timeout=30_000)
+    shot(page, "13b-approved")
+    page.get_by_role("button", name="إلغاء اعتماد القوائم").click()
+    dialog.locator("[name=reason]").fill("تجربة")
+    dialog.get_by_role("button", name="إلغاء اعتماد القوائم").click()
+    expect(page.get_by_role("button", name="اعتماد القوائم", exact=True)).to_be_visible(timeout=30_000)
+
+    page.get_by_role("link", name="حساب الزكاة").click()
+    page.get_by_role("button", name=re.compile("تأكيد الاقتراحات")).click()
+    page.get_by_role("button", name="لا توجد تعديلات").click()
+    page.get_by_role("button", name="كل الشركاء سعوديون").click()
+    expect(page.get_by_text("97,917.84").first).to_be_visible(timeout=30_000)  # 3,798,675.55 at 2.5%, for 365 days of 354
+    shot(page, "13c-zakat")
+    made = save(lambda: page.get_by_role("button", name="تنزيل PDF").click(), "الزكاة.pdf")
+    assert "97,917.84" in "".join(p.extract_text() for p in PdfReader(made).pages)
+
+
 def sign_in(page):
     page.locator("[name=email]").fill(EMAIL)
     page.locator("[name=password]").fill(PASSWORD)
@@ -468,6 +506,8 @@ def use(setup: str, page):
     assert not list((folder / "backups").glob("saving-*"))
     files(page, save)
     print("PASS logo and colours; backup, statements and dashboard as downloads")
+    decisions(page, save)
+    print("PASS the dashboard's order, approval of the statements and its undoing, zakat and its report")
     restore(folder, mine)
 
     backup = Path(clear(page, company=True))

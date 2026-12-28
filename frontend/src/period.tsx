@@ -48,7 +48,7 @@ function PeriodBar({ at }: { at: ReturnType<typeof usePeriod> }) {
       <Tabs value={at.kind} onChange={(k) => at.choose({ kind: k })} items={KINDS.map((k) => [k, t(`kind_${k}`)])} />
       {at.list.length > 1 && (
         <Select className="w-52!" aria-label={t('period')} value={at.period?.number} onChange={(e) => at.choose({ n: e.target.value })}>
-          {at.list.map((p) => <option key={p.number} value={p.number}>{label(p)}{p.missing.length ? ` (${t('no_data')})` : ''}</option>)}
+          {at.list.map((p) => <option key={p.number} value={p.number}>{label(p)}{p.missing.length ? ` (${t('no_data')})` : p.approved ? ` (${t('approved')})` : ''}</option>)}
         </Select>
       )}
     </Card>

@@ -173,6 +173,7 @@ def test_doubtful_debts_from_experience(ready_books, tmp_path):
     assert (D(r["control"]), r["credits"], r["recorded"], r["issues"]) == (CONTROL, "41570.60", "124900.00", [])
     r = matrix(w, rates={"not_due": "1", "1-30": "3"})
     assert r["result"] is None and r["open"] == ["31-60", "61-90", "121-"]
+    assert matrix(w, source="the last three years")["bands"][1]["rate"] == "3"  # rates that are not sent stay
     assert code(matrix(w, 422, rates={"1-45": "3"})) == "doubtful_invalid"
     named = {"name": "مؤسسة المتعثر", "rate": "60", "note": "in court"}
     assert code(matrix(w, 422, specific=[named | {"name": "عميل دفع زيادة"}])) == "doubtful_invalid"

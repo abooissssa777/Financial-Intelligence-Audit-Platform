@@ -1,9 +1,11 @@
+import { Undo2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import type { Row, TbLine, TrialBalance } from '../api'
 import { useCompany, useResource } from '../company'
 import { useI18n } from '../i18n'
 import type { Key } from '../messages'
+import { UndoImport } from './ImportDetail'
 import { Badge, Card, Empty, Input, Load, Modal, Page, Button } from '../ui'
 
 const GROUPS = ['opening', 'movement', 'closing'] as const
@@ -39,7 +41,8 @@ export function TrialBalances() {
 export function TrialBalanceDetail() {
   const { id } = useParams()
   const { t, date, hijri, money, name } = useI18n()
-  const { company } = useCompany()
+  const { company, canApprove } = useCompany()
+  const [undoing, setUndoing] = useState(false)
   const q = useResource<TrialBalance & { lines: TbLine[] }>(`/trial-balances/${id}`)
   const [search, setSearch] = useState('')
   const [trace, setTrace] = useState<TbLine | null>(null)
@@ -53,6 +56,7 @@ export function TrialBalanceDetail() {
           <Page
             title={t('kind_trial_balance')}
             sub={<span className="flex flex-wrap items-center gap-2">{name(company)} · {t('as_at', { date: date(b.period.end_date) })} · {hijri(b.period.end_date)} · {b.currency} {b.is_active ? <Badge tone="green">{t('version_active')}</Badge> : <Badge>{t('version_old')}</Badge>}</span>}
+            actions={canApprove && b.is_active && <Button look="danger" onClick={() => setUndoing(true)}><Undo2 className="size-4" />{t('undo_approval')}</Button>}
           >
             <Card>
               <div className="flex flex-wrap items-center justify-between gap-3 p-3">
@@ -86,6 +90,7 @@ export function TrialBalanceDetail() {
                 </div>
               )}
             </Card>
+            {undoing && <UndoImport id={b.batch_id} onClose={() => setUndoing(false)} />}
             {trace && <Trace batch={b.batch_id} line={trace} onClose={() => setTrace(null)} />}
           </Page>
         )
