@@ -112,6 +112,9 @@ reaches every statement. Each line has a numbered note with its accounts, their 
 the checks between totals, and notes that a trial balance cannot fill are named with what they need. It holds no audit tests,
 sampling or opinion. Tests recalculate the file with LibreOffice and compare every formula with the program's figure.
 
+On screen each statement is a sheet of A4 in the middle of the page (`.a4` in `index.css`); changes in equity lies on its
+side, as in the PDF. A statement longer than a page makes the sheet longer, and on a phone the sheet takes the width there is.
+
 Financial position compares with the previous year end (IAS 34) or, by choice, the same date last year; the others with
 the same period last year. Every figure opens to its accounts and the source row in the file. Cash flows use the indirect
 method and must end at the cash balance. The rules are in `backend/app/engine/statements.py`, the lines in `lines.py`,

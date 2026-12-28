@@ -118,7 +118,6 @@ function Period({ period, compare, setCompare }: { period: PeriodOption; compare
                 <Button look="quiet" onClick={() => setOpen({ modal: 'entries' })}>{t('entries')} {r.entries.length > 0 && `(${r.entries.length})`}</Button>
               </span>
             </div>
-            <Heading report={r} tab={tab} />
             <div className="border-rule no-print flex flex-wrap items-center gap-3 border-t px-4 py-2 text-sm">
               {r.approval ? <Badge tone="green"><LockKeyhole className="me-1 inline size-3" />{t('approved')}</Badge> : r.final ? <Badge tone="green">{t('st_done')}</Badge> : <Badge tone="amber">{t('st_open')}</Badge>}
               <CentsButton />
@@ -132,8 +131,11 @@ function Period({ period, compare, setCompare }: { period: PeriodOption; compare
                 </label>
               )}
             </div>
-            {tab === 'equity' ? <Equity report={r} /> : <Table report={r} tab={tab} open={(row) => setOpen({ modal: 'row', row })} />}
           </Card>
+          <article className={`a4 ${tab === 'equity' ? 'a4-wide' : ''}`}>
+            <Heading report={r} tab={tab} />
+            {tab === 'equity' ? <Equity report={r} /> : <Table report={r} tab={tab} open={(row) => setOpen({ modal: 'row', row })} />}
+          </article>
           {open?.modal === 'row' && <Behind report={r} row={open.row} tab={tab} onClose={close} />}
           {open?.modal === 'partners' && <Placements kind={open.kind} end={r.end} canPlace={canPrepare && !r.approval} onClose={close} />}
           {open?.modal === 'entries' && <Entries onAdd={canPrepare && !r.approval ? () => setOpen({ modal: 'add', draft: { as_of: r.end } }) : undefined} onClose={close} />}
@@ -151,8 +153,8 @@ function Heading({ report: r, tab }: { report: Ready; tab: Tab }) {
   const { company } = useCompany()
   const approvedLine = useApprovedLine()
   return (
-    <div className="border-rule relative border-t px-4 pt-6 pb-5 text-center">
-      <Logo className="mx-auto mb-3 h-16 max-w-44 sm:absolute sm:start-6 sm:top-6 sm:mb-0" />
+    <div className="relative px-4 pt-4 pb-6 text-center">
+      <Logo className="mx-auto mb-3 h-16 max-w-44 sm:absolute sm:start-6 sm:top-4 sm:mb-0" />
       <p className="text-muted text-sm">{name(company)}</p>
       <h2 className="mt-1 text-xl font-semibold">{t(`title_${tab}`)}</h2>
       <p className="mt-1 text-sm">{tab === 'position' ? <>{t('as_at', { date: date(r.end) })} · {hijri(r.end)}</> : t('span', { start: date(r.start), end: date(r.end) })}</p>

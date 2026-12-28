@@ -81,6 +81,23 @@ summary::-webkit-details-marker {
     border-bottom: 3px double var(--color-ink);
   }
 
+  /* A statement on screen is a sheet of A4 in the middle of the page, on its side where the PDF is; longer ones grow */
+  .a4 {
+    @apply border-rule shadow-card mx-auto mt-6 w-full rounded-sm border bg-white p-[8mm];
+    max-width: 210mm;
+    min-height: 297mm;
+  }
+  .a4-wide {
+    max-width: 297mm;
+    min-height: 210mm;
+  }
+  @media (width < 40rem) {
+    .a4 {
+      min-height: 0;
+      padding: 0;
+    }
+  }
+
   /* A printed statement: its own rhythm of headings, lines and closing rules */
   .statement td {
     @apply border-rule/40 px-5 py-2;
@@ -109,6 +126,9 @@ summary::-webkit-details-marker {
   .statement .is-warning td {
     @apply text-warn;
   }
+  .a4 .statement td {
+    @apply py-1.5;
+  }
 }
 
 @media print {
@@ -118,5 +138,13 @@ summary::-webkit-details-marker {
   }
   body {
     background: white;
+  }
+  .a4 {
+    max-width: none;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
   }
 }
