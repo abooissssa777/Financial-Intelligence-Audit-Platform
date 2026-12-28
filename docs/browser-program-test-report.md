@@ -16,6 +16,10 @@ Run on 2026-12-27 by `.github/workflows/programs.yml`, which installs each setup
 
 The backend's 228 tests passed.
 
-Not tested: the Apple chip build, which waited for a GitHub machine when this was written; Windows 10 and 11 themselves; the
-warnings for unsigned programs; a Mac without Chrome, Edge, Brave or Chromium, where PDF goes through the print window; an
-update from 1.7.0 with its window open, where the installer asks for it to be closed.
+The Apple chip program is built on an Intel Mac (`desktop/both_chips.py`), because GitHub had no Apple chip machine free for
+hours. Its 264 program files were checked: all are for the Apple chip and signed, and only PostgreSQL's unused Perl, Python
+and Tcl languages need anything from outside. The workflow's `apple-chip` job runs it once a machine is free.
+
+Not tested when this was written: running the Apple chip program; opening books on it that the Intel program made; Windows 10 and
+11 themselves; the warnings for unsigned programs; a Mac without Chrome, Edge, Brave or Chromium, where PDF goes through the
+print window; an update from 1.7.0 with its window open, where the installer asks for it to be closed.
