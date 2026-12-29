@@ -68,6 +68,7 @@ jobs:
         include:
           # GitHub cancels a job that finds no machine within 15 minutes, so the Apple chip program is asked for on every kind there is
           - { arch: arm64, name: Apple-M, machine: macos-15-intel }
+          - { arch: arm64, name: Apple-M, machine: macos-26-intel }
           - { arch: arm64, name: Apple-M, machine: macos-15 }
           - { arch: arm64, name: Apple-M, machine: macos-26 }
           - { arch: arm64, name: Apple-M, machine: xcode-27 }
