@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .errors import fail
-from .models import StatementApproval, User
+from .models import ImportBatch, StatementApproval, User
 from .reporting import DAY, Books, _year_back, build
 
 
@@ -39,6 +39,15 @@ def sources(books: Books, start: date, end: date) -> list[str]:
     dated = [(t.ends, t.batch_id) for t in books.tbs.values()] + [(day, p.batch_id) for (_, day), p in books.partners.items()]
     dated += [(day, a.batch_id) for day, a in books.ageing.items()]
     return [str(b) for day, b in dated if first <= day <= end]
+
+
+def preparers(db: Session, books: Books, start: date, end: date) -> set[uuid.UUID]:
+    """Who prepared the statements of a period: the imports behind them, and the explanations and answers in them."""
+    found = {e.created_by for e in books.entries if _year_back(start - DAY) <= e.as_of <= end}
+    batches = [uuid.UUID(b) for b in sources(books, start, end)]
+    for made, submitted in db.execute(select(ImportBatch.created_by, ImportBatch.submitted_by).where(ImportBatch.id.in_(batches))):
+        found |= {made, submitted}
+    return found - {None}
 
 
 def out(db: Session, a: StatementApproval) -> dict:

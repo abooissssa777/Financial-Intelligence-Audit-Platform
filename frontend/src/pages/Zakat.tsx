@@ -425,8 +425,6 @@ function ZakatFile({ d }: { d: ZakatReady }) {
           </table>
         </div>
         <div className="whole"><h2 className={title}>{t('zakat_partners')}</h2><PartnerList d={d} /></div>
-      </article>
-      <article className="sheet">
         <h2 className={title}>{t('zakat_rules')}</h2>
         <ul className="list-disc space-y-1.5 ps-5">{d.rules.map((r, n) => <li key={n}>{r[lang]}</li>)}</ul>
         <h2 className={title}>{t('sources')}</h2>

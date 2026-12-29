@@ -107,7 +107,7 @@ def build(books: Books, end: date, inputs: dict) -> dict | None:
             profit, total, head["days"], share,
         )  # fmt: skip
         result = _out(found)
-    zakat_line = lambda line: -sum((v for a, v in p.end.accounts.items() if books.mapping[a] == line), ZERO)
+    zakat_line = lambda line: -sum((v for a, v in p.end.accounts.items() if books.mapping.get(a) == line), ZERO)
     out = head | {
         "blocked": 0, "final": ready, "open": open_points, "items": items, "profit": money(profit), "adjustments": adjustments,
         "no_adjustments": bool(inputs.get("no_adjustments")), "adjustments_total": money(total), "partners": partners, "shares": str(shares),

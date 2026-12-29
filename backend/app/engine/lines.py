@@ -3,6 +3,7 @@
 A suggestion is never applied by itself: a user confirms it. An account without a confirmed line stops the statements.
 """
 
+import re
 from dataclasses import dataclass
 
 from .numbers import fold
@@ -109,12 +110,14 @@ _ALL = [
             ("admin_depreciation", "admin", "expense_admin", False, "استهلاك ضمن المصروفات العمومية والإدارية", "Depreciation in general and administrative"),
             ("admin_rou", "admin", "expense_admin", False, "استهلاك حق الاستخدام ضمن المصروفات العمومية والإدارية", "Right-of-use depreciation in general and administrative"),
             ("credit_losses", "credit_losses", "expense_other", False, "(خسائر) عكس خسائر ائتمانية متوقعة", "Expected credit losses (charge) / reversal"),
+            ("biological_gain", "biological_gain", "income_other", False, "أرباح (خسائر) التغير في القيمة العادلة للأصول الحيوية", "Gain (loss) from changes in fair value of biological assets"),
             ("other_income_general", "other_income", "income_other", False, "إيرادات أخرى", "Other income"),
             ("disposal_gain", "other_income", "income_other", False, "أرباح (خسائر) بيع ممتلكات وآلات ومعدات", "Gain (loss) on disposal of property, plant and equipment"),
             ("other_expenses", "other_expenses", "expense_other", False, "مصروفات أخرى", "Other expenses"),
             ("finance_income", "finance_income", "income_other", False, "إيرادات تمويل", "Finance income"),
             ("finance_cost_paid", "finance_cost", "expense_finance", False, "تكاليف تمويل", "Finance costs"),
             ("finance_cost_lease", "finance_cost", "expense_finance", False, "فائدة التزامات عقود الإيجار", "Interest on lease liabilities"),
+            ("associates_share", "associates_share", "income_other", False, "الحصة في نتائج شركات زميلة ومشاريع مشتركة", "Share of results of associates and joint ventures"),
             ("zakat", "zakat", "expense_zakat_tax", False, "الزكاة", "Zakat"),
         )
     ],
@@ -176,11 +179,41 @@ def differs(line: str, type_: str | None, section: str | None) -> bool:
     x = LINES[line]
     if line in ("credit_losses", "zakat", "finance_cost_lease", "finance_cost_paid"):
         return type_ != "expense"
+    if line in ("biological_gain", "associates_share"):  # a gain one year and a loss the next
+        return type_ not in ("income", "expense")
     return x.type != type_ or bool(section and x.section and section != x.section)
 
 
 def _any(text: str, *terms: str) -> bool:
     return any(t in text for t in terms)
+
+
+def _words(*words: str) -> re.Pattern:
+    """Whole words, with "and", "the", "for" or "with" joined on: "مدى" the card is not part of "مدينون"."""
+    return re.compile(rf"(?<!\w)(?:و|ف)?(?:ال|لل|بال|ب|ل)?(?:{'|'.join(words)})(?!\w)")
+
+
+_CARD = _words("مدي", "شبكه", "شبكات", "mada")
+_GUARANTEE = ("خطاب ضمان", "خطابات ضمان", "خطابات الضمان", "خطاب الضمان", "هامش ضمان", "غطاء ضمان", "ضمان بنكي", "ضمانات بنكيه", "ضمانات", "اعتمادات مستنديه", "اعتماد مستندي", "guarantee", "letter of credit", "letters of credit")
+_DEBTORS = _words("مدينون", "مدينين")
+_IN_DEBIT = _words("مدين", "مدينه")
+_CITY = ("المدينه المنوره", "مدينه الملك", "المدينه الصناعيه", "المدينه الطبيه")
+_ANIMALS = _words(
+    "ماشيه", "مواشي", "عجل", "عجول", "بقر", "بقره", "ابقار", "غنم", "اغنام", "خروف", "خرفان", "خراف", "نعاج", "ماعز", "ابل", "بعير", "ناقه", "نوق", "حاشي", "حواشي", "دواجن",
+    "خيول", "حيوانات", "حيويه", "livestock", "cattle", "calf", "calves", "cows?", "sheep", "lambs?", "goats?", "camels?", "poultry", "biological",
+)  # fmt: skip
+# What an animal business also holds, and is not a living animal of its own: feed, meat, medicine, buildings, customers
+_NOT_ANIMALS = (
+    "علف", "اعلاف", "لحم", "لحوم", "ذبائح", "ذبيح", "مجمد", "مبرد", "مصنع", "ادويه", "دواء", "لقاح", "بيطر", "مستلزم", "جلود", "حليب", "البان", "مضاد", "سماد", "نقل", "حظائر", "حظيره", "مباني",
+    "مبني", "معدات", "الات", "سيارات", "شاحن", "عملاء", "عميل", "مورد", "دفعات", "مقدم", "ذمم", "تامين", "مصروف", "بنك", "صندوق",
+    "feed", "meat", "carcass", "frozen", "chilled", "medicine", "vaccin", "veterinar", "milk", "hides", "building", "equipment", "vehicle", "truck", "customer", "supplier", "receivable", "prepaid", "advance", "bank",
+)  # fmt: skip
+
+
+def is_animal(name: str | None, group: str | None = "") -> bool:
+    """Living animals, which IAS 41 shows apart from inventories."""
+    n = fold(name)
+    return not _any(n, *_NOT_ANIMALS) and bool(_ANIMALS.search(f"{n} {fold(group)}"))
 
 
 _DEPRECIATION = ("اهلاك", "استهلاك", "اطفاء", "depreciation", "amortisation", "amortization")
@@ -198,7 +231,7 @@ def suggest(type_: str | None, section: str | None, contra: bool, name: str, gro
     n = fold(name)
     both = f"{n} {fold(group)}"
     if type_ == "asset":
-        return _suggest_asset(section, contra, n, both)
+        return _suggest_asset(section, contra, n, both, is_animal(name, group))
     if type_ == "liability":
         # An allowance filed with liabilities belongs against the asset it reduces
         if _any(n, *_CREDIT_LOSS):
@@ -206,6 +239,11 @@ def suggest(type_: str | None, section: str | None, contra: bool, name: str, gro
         return _suggest_liability(section, n, both)
     if type_ == "equity":
         return _suggest_equity(both)
+    if type_ in ("income", "expense"):
+        if _any(n, "القيمه العادله", "fair value") and is_animal(name):
+            return "biological_gain"
+        if _any(n, "زميله", "associate") and not _any(n, "مستحق", "اتعاب", "fees"):
+            return "associates_share"
     if type_ == "income":
         if _any(n, "راسمالي", "بيع اصول", "disposal", "capital gain"):
             return "disposal_gain"
@@ -224,11 +262,13 @@ def _allowance(n: str) -> str:
     return "supplier_advances_allowance" if supplier else "receivables_allowance"
 
 
-def _suggest_asset(section: str | None, contra: bool, n: str, both: str) -> str | None:
+def _suggest_asset(section: str | None, contra: bool, n: str, both: str, animal: bool) -> str | None:
     if _any(n, *_CREDIT_LOSS):
         return _allowance(n)
     if _any(both, *_ROU):
         return "rou_depreciation" if contra or _any(n, *_DEPRECIATION) else "rou_cost"
+    if animal and section in (_NCA, _CA):
+        return "biological_non_current" if section == _NCA else "biological_current"
     if contra or _any(n, "مجمع", "accumulated"):
         if _any(both, "غير ملموس", "intangible"):
             return "intangibles_amortisation"
@@ -242,8 +282,6 @@ def _suggest_asset(section: str | None, contra: bool, n: str, both: str) -> str 
             return "intangibles_cost"
         if _any(both, "استثمار", "investment"):
             return "investments"
-        if _any(both, "حيويه", "biological"):
-            return "biological_non_current"
         if _any(both, "ثابته", "ممتلكات", "معدات", "مباني", "fixed asset", "property", "equipment"):
             return "ppe_cost"
         return None
@@ -255,24 +293,28 @@ def _suggest_asset(section: str | None, contra: bool, n: str, both: str) -> str 
         return "investments"
     if _any(both, "مخزون", "inventor", "بضاعه"):
         return "inventory_cost"
-    if _any(both, "حيويه", "biological"):
-        return "biological_current"
     if _any(n, "دفعات مقدمه للمورد", "supplier advance", "advances to supplier"):
         return "supplier_advances_gross"
     if _any(both, "مقدمه", "مقدما", "prepaid", "prepayment", "سلف", "عهد", "تامين", "advance", "deposit"):
         return "prepayments"
+    if _any(n, *_GUARANTEE):  # money the bank holds against a guarantee cannot be drawn on demand, so it is not cash
+        return "prepayments"
     if _any(both, "عملاء", "ذمم مدينه", "receivable", "customer"):
         return "receivables_gross"
+    if _DEBTORS.search(n):
+        return "prepayments" if _any(n, "متنوع", "اخر", "موظف", "sundry", "other") else "receivables_gross"
     if _any(both, "بنك", "بنوك", "مصرف", "صندوق", "نقد", "bank", "cash"):
         return "cash"
     if _any(n, "افتتاحي", "opening balance"):
         return "other_current_assets"
     # Card terminals, and what a bank feed has not matched yet, sit between a sale and the bank
-    if _any(n, "مدي", "شبكه", "نقاط بيع", "point of sale") or (_any(both, "معلق", "outstanding") and _any(n, "مدفوعات", "مقبوضات", "payment", "receipt")):
+    if _CARD.search(n) or _any(n, "نقاط بيع", "نقاط البيع", "point of sale") or (_any(both, "معلق", "outstanding") and _any(n, "مدفوعات", "مقبوضات", "payment", "receipt")):
         return "cash"
     if _any(both, "وسيط", "معلق", "suspense", "clearing"):
         return "other_current_assets"
-    if _any(both, "مدينه", *_VAT):
+    for city in _CITY:
+        both = both.replace(city, "")
+    if _IN_DEBIT.search(both) or _any(both, *_VAT):
         return "prepayments"
     return None
 

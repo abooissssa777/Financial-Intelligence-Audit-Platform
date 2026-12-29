@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: 1.9.2
+  VERSION: 1.10.0
   POSTGRES: 16.16-1
 jobs:
   windows:

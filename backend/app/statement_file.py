@@ -55,6 +55,7 @@ _KINDS = {
     "prior_year": ("تسويات سنوات سابقة", "Prior-year adjustment"), "capitalised": ("تحويل إلى رأس المال", "Transfer to capital"),
     "asset_payables": ("المستحق لموردي الأصول", "Owed to asset suppliers"), "asset_receivables": ("المتبقي على مشتري الأصول", "Owed by buyers of assets"),
     "asset_financed": ("أصول موّلها قرض مباشرة", "Assets financed directly by a loan"), "loans_received": ("قروض استُلمت نقدًا", "Loans received in cash"),
+    "interest_payables": ("تكاليف تمويل مستحقة لم تُدفع", "Finance costs owed"), "non_cash": ("عملية دون نقد", "Transaction without cash"),
     "lease_due": ("الجزء المتداول من التزام الإيجار", "Current part of the lease liability"), "loans_due": ("الجزء المتداول من القروض", "Current part of loans"),
 }  # fmt: skip
 _ISSUES = {
@@ -75,7 +76,10 @@ _ISSUES = {
     "st_suspense": ("حساب مؤقت فيه رصيد {balance} في {day}: «{name}». يُفترض أن يكون صفرًا قبل اعتماد القوائم", "A temporary account holds {balance} at {day}: “{name}”. It should be zero before the statements are final"),
     "st_tax_partner": ("«{name}» ضمن الموردين برصيد مدين {balance}. أكّد البند الذي يُعرض فيه", "“{name}” is among the suppliers with a debit balance of {balance}. Confirm where to show it"),
     "st_reversed": ("بند «{name_ar}» رصيده عكس طبيعته {balance} في {day}. راجع حساباته أو انقله بتوضيح", "“{name_en}” holds {balance} at {day}, opposite to its nature. Review its accounts or move it with an explanation"),
-"st_ask_asset_payables": ("شراء الأصول ({amount}) معروض كأنه مدفوع كله. لم يُحدد المستحق لموردي الأصول أول الفترة وآخرها", "Purchases of assets ({amount}) are shown as fully paid. The amounts owed to asset suppliers at the start and end are not given"),
+    "st_opposite": ("داخل بند «{name_ar}» أرصدة معكوسة مجموعها {amount} في {day} (عدد الحسابات {count})، خُصمت من بقية البند", "“{name_en}” at {day} is net of balances on the opposite side totalling {amount} (accounts: {count})"),
+    "st_animals": ("حسابات مواشٍ معروضة ضمن المخزون (عددها {count}) برصيد {amount}. المعيار الدولي 41 يعرضها أصولًا حيوية", "Livestock accounts shown in inventories ({count}) hold {amount}. IAS 41 shows them as biological assets"),
+    "st_ask_non_cash": ("حركة الاستثمارات ({amount}) معروضة كأنها نقد. إن كان جزء منها دون نقد، مثل ضم شركة، فلم يُسجل ذلك", "The movement in investments ({amount}) is shown as cash. If part of it was not, as when a company is merged, that is not recorded"),
+    "st_ask_asset_payables": ("شراء الأصول ({amount}) معروض كأنه مدفوع كله. لم يُحدد المستحق لموردي الأصول أول الفترة وآخرها", "Purchases of assets ({amount}) are shown as fully paid. The amounts owed to asset suppliers at the start and end are not given"),
     "st_ask_asset_receivables": ("متحصلات بيع الأصول ({amount}) معروضة كأنها قُبضت كلها. لم يُحدد المتبقي على المشترين أول الفترة وآخرها", "Proceeds from assets sold ({amount}) are shown as fully received. The amounts buyers owe at the start and end are not given"),
     "st_ask_loans_received": ("القروض معروضة بالصافي. لم يُحدد ما استُلم منها نقدًا خلال الفترة", "Loans are shown net. The amount received in cash in the period is not given"),
     "st_ask_lease_due": ("التزام الإيجار ({amount}) كله غير متداول. لم يُحدد الجزء المستحق خلال سنة", "The whole lease liability ({amount}) is non-current. The part due within a year is not given"),
@@ -206,7 +210,7 @@ class _Book:
         ws = self.sheet(self.t["issues"], self.t["issues"], "", (100, 22, 20, 34, 34, 60), wide=True)
         shown = [i for i in self.report["issues"] if i["code"] in _ISSUES]
         for i in shown:
-            params = {k: f"{Decimal(v):,.2f}" if v and k not in ("name", "name_ar", "name_en", "day") else v for k, v in i["params"].items()}
+            params = {k: f"{Decimal(v):,.2f}" if v and k not in ("name", "name_ar", "name_en", "day", "count", "ids", "from_line", "to_line") else v for k, v in i["params"].items()}
             self.text(ws, ws.max_row + 1, 1, "• " + _ISSUES[i["code"]][self.n].format(**params), wrap=True)
         if not shown:
             self.text(ws, ws.max_row + 1, 1, self.t["none"])

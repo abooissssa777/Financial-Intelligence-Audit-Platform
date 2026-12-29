@@ -478,7 +478,7 @@ def comparison(now: list[dict], before: list[dict] | None, base: str) -> list[di
 
 
 # What carries net profit from one period to the next, in the order of the statement
-STEPS = (("revenue",), ("cost_of_sales",), ("selling",), ("admin",), ("credit_losses",), ("other_income", "other_expenses"), ("finance_income", "finance_cost"), ("zakat",))  # fmt: skip
+STEPS = (("revenue",), ("cost_of_sales",), ("biological_gain",), ("selling",), ("admin",), ("credit_losses",), ("other_income", "other_expenses"), ("finance_income", "finance_cost"), ("associates_share",), ("zakat",))  # fmt: skip
 _JOINT = {"other_income": ("إيرادات ومصروفات أخرى", "Other income and expenses"), "finance_income": ("التمويل، بالصافي", "Finance, net")}
 
 

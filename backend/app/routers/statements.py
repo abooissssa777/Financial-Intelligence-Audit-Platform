@@ -19,7 +19,7 @@ from ..engine import partners
 from ..engine.classes import Class
 from ..engine.lines import LINES, allowed, line_list, placed
 from ..engine.numbers import money
-from ..engine.statements import FLOW_KINDS
+from ..engine.statements import FLOW_KINDS, NON_CASH
 from ..errors import fail
 from ..models import (
     Account,
@@ -30,7 +30,18 @@ from ..models import (
     StatementEntry,
     User,
 )
-from ..reporting import OWED_LINES, Books, build, columns, entry_out, placements, used_accounts, with_changes
+from ..reporting import (
+    NOT_CASH,
+    OTHER_SIDE,
+    OWED_LINES,
+    Books,
+    build,
+    columns,
+    entry_out,
+    placements,
+    used_accounts,
+    with_changes,
+)
 from ..security import Scope, in_company
 from ..statement_file import attachment, file_name
 
@@ -51,16 +62,17 @@ class PlacementIn(BaseModel):
 
 
 class EntryIn(BaseModel):
-    kind: Literal["reclass", "dividends", "prior_year", "capitalised"]
+    kind: Literal["reclass", "dividends", "prior_year", "capitalised", "non_cash"]
     as_of: date
     amount: Decimal = Field(max_digits=19, decimal_places=4)
     from_line: str | None = None
     to_line: str | None = None
+    gross: bool = False  # reclass: balances on the wrong side of a line, shown on the side they belong to
     reason: str = Field(min_length=3, max_length=500)
 
 
 class AnswerIn(BaseModel):
-    kind: Literal["asset_payables", "asset_receivables", "asset_financed", "loans_received", "lease_due", "loans_due"]
+    kind: Literal["asset_payables", "asset_receivables", "asset_financed", "loans_received", "lease_due", "loans_due", "interest_payables"]
     starts: date | None = None  # for an amount of a period
     as_of: date
     amount: Decimal | None = Field(ge=0, max_digits=19, decimal_places=4)  # 0 is "none"; null takes the answer back
@@ -165,6 +177,8 @@ def approve(body: ApprovalIn, request: Request, s: Scope = Depends(in_company("a
     books, report = _built(db, s, body.start, body.end, body.compare)
     if report["blocked"]:
         raise fail(409, "statements_blocked", count=len(report["unmapped"]))
+    if s.company.require_separate_approver and s.user.id in approvals.preparers(db, books, body.start, body.end):
+        raise fail(403, "separate_approver_required")
     if any(i["severity"] == "error" for i in report["issues"]):
         raise fail(409, "approval_errors")
     points = [i for i in report["issues"] if i["severity"] == "warning"]
@@ -307,6 +321,15 @@ def add_entry(
                 raise fail(422, "entry_lines")
         if body.from_line == body.to_line or body.amount < 0:
             raise fail(422, "entry_lines" if body.amount > 0 else "entry_amount")
+        if body.gross and OTHER_SIDE.get(body.from_line) != body.to_line:
+            raise fail(422, "entry_lines")
+    elif body.gross:
+        raise fail(422, "entry_lines")
+    elif body.kind == NON_CASH:
+        if any(x not in LINES or LINES[x].block == "profit_or_loss" or x in NOT_CASH for x in (body.from_line, body.to_line)) or body.from_line == body.to_line:
+            raise fail(422, "non_cash_lines")
+        if body.amount < 0:
+            raise fail(422, "entry_amount")
     elif body.from_line or body.to_line:
         raise fail(422, "entry_lines")
     elif body.amount < 0 and body.kind != "prior_year":
@@ -319,7 +342,9 @@ def add_entry(
     # A comparative position is dated the day before the first year, so a reclassification may be too
     if not within and body.kind != "reclass":
         raise fail(422, "entry_date")
-    e = StatementEntry(id=uuid.uuid4(), company_id=s.company.id, created_by=s.user.id, **body.model_dump())
+    e = StatementEntry(id=uuid.uuid4(), company_id=s.company.id, created_by=s.user.id, **body.model_dump(exclude={"gross"}))
+    if body.gross:  # both rows grow, where moving an amount makes one of them smaller
+        e.amount = -body.amount
     db.add(e)
     db.flush()
     audit.record(

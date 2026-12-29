@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, CalendarDays, Calculator, ChartNoAxesCombined, Database, FileSpreadsheet, FileUp, HandCoins, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, Palette, Power, ScrollText, Settings } from 'lucide-react'
-import { useState } from 'react'
+import { BookOpen, CalendarDays, Calculator, ChartNoAxesCombined, ChevronDown, Database, FileSpreadsheet, FileUp, HandCoins, KeyRound, Languages, LayoutDashboard, Link2, ListTree, LogOut, Menu, Palette, Power, ScrollText, Settings } from 'lucide-react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { api, ApiError, type Company, type Me, queryClient } from './api'
 import { useBrand, useBrandColours } from './brand'
@@ -103,11 +103,11 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[16.5rem_1fr]">
       <aside className="bg-palm-deep text-white lg:sticky lg:top-0 lg:h-dvh">
-        <div className="flex items-center justify-between gap-2 px-5 py-3 lg:pt-6 lg:pb-5">
+        <div className="flex items-center justify-between gap-2 px-5 py-3 lg:pt-6 lg:pb-5 lg:short:pt-4 lg:short:pb-3">
           <span className="flex items-center gap-3 text-sm leading-snug font-semibold">{brand?.logo ? <img src={brand.logo} alt="" className={`h-11 max-w-24 rounded-lg object-contain p-1.5 ${brand.on_dark ? '' : 'bg-white'}`} /> : <img src="/icon.svg" alt="" className="size-9 rounded-lg ring-1 ring-white/20" />}{t('app')}</span>
           <button type="button" className="rounded p-1 hover:bg-white/10 lg:hidden" aria-expanded={open} aria-label={t('menu')} onClick={() => setOpen(!open)}><Menu className="size-5" /></button>
         </div>
-        <div className={`${open ? 'flex' : 'hidden'} flex-col gap-4 px-3 pb-4 lg:flex lg:h-[calc(100%-5.5rem)]`}>
+        <div className={`${open ? 'flex' : 'hidden'} flex-col gap-4 px-3 pb-4 lg:flex lg:h-[calc(100%-5.5rem)] lg:short:h-[calc(100%-4.5rem)] lg:short:gap-2.5`}>
           {company && (
             <div className="px-1">
               <Select
@@ -119,23 +119,23 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
               <p className="mt-1.5 px-1 text-xs text-white/70">{t(`role_${company.role}`)}</p>
             </div>
           )}
-          <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+          <Nav>
             {groups.map(([title, items]) => (
               <div key={title}>
                 <p className="mb-1 px-3 text-xs text-white/60">{t(title)}</p>
                 {items.map(([to, label, Icon]) => (
                   <NavLink
                     key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}
-                    className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${isActive ? 'text-palm-deep bg-white font-semibold' : 'text-white/85 hover:bg-white/10 hover:text-white'}`}
+                    className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors lg:short:py-1.5 ${isActive ? 'text-palm-deep bg-white font-semibold' : 'text-white/85 hover:bg-white/10 hover:text-white'}`}
                   >
                     <Icon className="size-4.5" />{label}
                   </NavLink>
                 ))}
               </div>
             ))}
-          </nav>
-          <div className="space-y-0.5 border-t border-white/15 pt-3 text-sm">
-            <p className="truncate px-3 pb-1 font-medium">{me.full_name}</p>
+          </Nav>
+          <div className="space-y-0.5 border-t border-white/15 pt-3 text-sm lg:short:grid lg:short:grid-cols-2 lg:short:space-y-0 lg:short:pt-2 lg:short:text-xs">
+            <p className="truncate px-3 pb-1 font-medium lg:short:col-span-2">{me.full_name}</p>
             <FootButton icon={Languages} onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{t('switch_language')}</FootButton>
             <FootButton onClick={toggleDigits}>{t('numerals')}</FootButton>
             <FootButton icon={KeyRound} onClick={() => { setOpen(false); navigate('/password') }}>{t('change_password')}</FootButton>
@@ -161,9 +161,36 @@ function Shell({ me, desktop }: { me: Me; desktop?: boolean }) {
   )
 }
 
+/** The menu, with a button to the rest of it whenever some of its pages are below the edge. */
+function Nav({ children }: { children: ReactNode }) {
+  const { t } = useI18n()
+  const list = useRef<HTMLElement>(null)
+  const [more, setMore] = useState(false)
+  const look = () => { const x = list.current; setMore(!!x && x.scrollHeight - x.scrollTop - x.clientHeight > 8) }
+  useEffect(() => {
+    const seen = new ResizeObserver(look)
+    seen.observe(list.current!)
+    for (const x of list.current!.children) seen.observe(x)
+    return () => seen.disconnect()
+  }, [])
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <nav ref={list} onScroll={look} className="min-h-0 flex-1 space-y-4 overflow-y-auto lg:short:space-y-2">{children}</nav>
+      {more && (
+        <button
+          type="button" onClick={() => list.current!.scrollTo({ top: list.current!.scrollHeight, behavior: 'smooth' })}
+          className="from-palm-deep via-palm-deep absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-linear-to-t to-transparent pt-6 pb-1 text-xs font-medium text-white"
+        >
+          <ChevronDown className="size-4" aria-hidden />{t('menu_more')}
+        </button>
+      )}
+    </div>
+  )
+}
+
 function FootButton({ icon: Icon, ...p }: { icon?: typeof Menu; onClick: () => void; children: string }) {
   return (
-    <button type="button" onClick={p.onClick} className="flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-start text-white/85 hover:bg-white/10 hover:text-white">
+    <button type="button" onClick={p.onClick} className="flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-start text-white/85 lg:short:gap-2 lg:short:px-2 hover:bg-white/10 hover:text-white">
       {Icon ? <Icon className="size-4" /> : <span className="w-4 text-center text-xs" aria-hidden>#</span>}{p.children}
     </button>
   )

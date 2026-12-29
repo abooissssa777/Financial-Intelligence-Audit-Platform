@@ -372,7 +372,7 @@ class PartnerPlacement(Base):
 
 
 # What the statements ask because balances cannot say it (engine/statements.py). The amount may be zero: "none"
-ANSWER_KINDS = ("asset_payables", "asset_receivables", "asset_financed", "loans_received", "lease_due", "loans_due")
+ANSWER_KINDS = ("asset_payables", "asset_receivables", "asset_financed", "loans_received", "lease_due", "loans_due", "interest_payables")
 
 
 class StatementEntry(Base):
@@ -393,8 +393,8 @@ class StatementEntry(Base):
     cancelled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
-        one_of("kind", ("reclass", "dividends", "prior_year", "capitalised", *ANSWER_KINDS)),
-        CheckConstraint("(kind = 'reclass') = (from_line IS NOT NULL AND to_line IS NOT NULL)", name="lines"),
+        one_of("kind", ("reclass", "dividends", "prior_year", "capitalised", "non_cash", *ANSWER_KINDS)),
+        CheckConstraint("(kind IN ('reclass', 'non_cash')) = (from_line IS NOT NULL AND to_line IS NOT NULL)", name="lines"),
     )
 
 

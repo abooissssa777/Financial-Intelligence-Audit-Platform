@@ -18,11 +18,13 @@ const paper = (digits: string, side: string) => `
 @page wide { size: A4 landscape }
 .wide { page: wide }
 .sheet { break-after: page } .sheet:last-child { break-after: auto }
-tr, section, .whole { break-inside: avoid } thead { display: table-header-group }
+tr, li, section, .whole { break-inside: avoid } thead { display: table-header-group }
 .file-pdf { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact }
 .file-pdf .statement { font-size: 12px } .file-pdf .statement th { font-size: 11px; padding-block: 4px } .file-pdf .statement td { padding: 2.5px 14px; line-height: 1.45 }
 .file-pdf .statement .is-heading td { font-size: 12.5px; padding-top: 5px } .file-pdf .statement .is-line td:first-child { padding-inline-start: 28px }
 .file-pdf .sheet > .relative { border-top: 3px solid var(--color-palm); padding-block: 14px 12px }
+.file-pdf .signatures { margin-top: 44px }
+.file-pdf .tight .statement { font-size: 11px } .file-pdf .tight .statement td { padding-block: 1.2px; line-height: 1.38; font-size: 11px } .file-pdf .tight .statement .is-heading td { font-size: 11.5px; padding-top: 3px } .file-pdf .tight > .relative { padding-block: 10px 8px } .file-pdf .many .statement { zoom: .85 } .file-pdf .tight .signatures { margin-top: 36px }
 .file-pdf .dense .ledger td { padding: 3.5px 10px; line-height: 1.4 } .file-pdf .dense .ledger th { padding: 4px 10px; font-size: 11px }
 .file-pdf .lying { zoom: .75 }
 .file-pdf .overflow-x-auto { overflow: visible } .file-pdf .shadow-card { box-shadow: none }

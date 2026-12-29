@@ -4,12 +4,11 @@ import { Link, useSearchParams } from 'react-router'
 import { type Approval, type DetailAccount, type Entry, type Issue, ROLES, type Statements as Report, type StatementRow, type Unmapped } from '../api'
 import { useCompany, useResource } from '../company'
 import { useI18n } from '../i18n'
-import type { Key } from '../messages'
 import { type PeriodOption, PeriodPage } from '../period'
 import { Logo, ReportFiles } from '../report'
 import { Badge, Button, Card, Empty, linkLook, Load, Modal, Notice, Select, Tabs } from '../ui'
 import { ApproveStatements, ApprovedBar } from './StatementApproval'
-import { AddEntry, Entries } from './StatementEntries'
+import { AddEntry, Entries, MoveAnimals, ShowGross, useEntryText } from './StatementEntries'
 import { Answers } from './StatementAnswers'
 import { Placements } from './Placements'
 import { Trace } from './TrialBalances'
@@ -18,7 +17,7 @@ const TABS = ['position', 'profit', 'comprehensive', 'equity', 'cash_flows'] as 
 type Tab = (typeof TABS)[number]
 export type PartnerKind = 'customer_balances' | 'supplier_balances'
 export type Ready = Extract<Report, { blocked: false }>
-type Open = { modal: 'row'; row: StatementRow } | { modal: 'partners'; kind: PartnerKind } | { modal: 'entries' } | { modal: 'answers' } | { modal: 'add'; draft?: Partial<Entry> }
+type Open = { modal: 'row'; row: StatementRow } | { modal: 'partners'; kind: PartnerKind } | { modal: 'entries' } | { modal: 'answers' } | { modal: 'add'; draft?: Partial<Entry> } | { modal: 'gross' | 'animals'; issue: Issue }
 
 export function Statements() {
   const { t, lang } = useI18n()
@@ -53,9 +52,10 @@ function StatementsFile({ r }: { r: Ready }) {
   return (
     <div className="text-ink">
       {tabs.map((tab) => (
-        <article key={tab} className={`sheet ${tab === 'equity' ? 'wide' : ''}`}>
+        <article key={tab} className={`sheet ${tab === 'equity' ? 'wide' : r.statements[tab].rows.length > 38 ? 'tight many' : r.statements[tab].rows.length > 28 ? 'tight' : ''}`}>
           <Heading report={r} tab={tab} />
           {tab === 'equity' ? <Equity report={r} /> : <Table report={r} tab={tab} open={() => {}} />}
+          <Signatures />
         </article>
       ))}
       <article className="sheet">
@@ -66,6 +66,16 @@ function StatementsFile({ r }: { r: Ready }) {
         {main.length < r.issues.length && <ul className="text-muted list-disc space-y-1.5 ps-5">{r.issues.filter((i) => i.severity === 'info').map((i, n) => <li key={n}>{issue(i)}</li>)}</ul>}
         <p className="text-muted mt-6 text-xs">{t('made_at', { time: time(new Date().toISOString()) })}</p>
       </article>
+    </div>
+  )
+}
+
+/** Room to sign by hand under each statement. */
+function Signatures() {
+  const { t } = useI18n()
+  return (
+    <div className="whole signatures text-muted grid grid-cols-3 gap-10 px-4 text-center text-xs">
+      {(['sign_prepared', 'sign_finance', 'sign_management'] as const).map((k) => <p key={k} className="border-ink/40 border-t pt-1.5">{t(k)}</p>)}
     </div>
   )
 }
@@ -140,6 +150,8 @@ function Period({ period, compare, setCompare }: { period: PeriodOption; compare
           {open?.modal === 'partners' && <Placements kind={open.kind} end={r.end} canPlace={canPrepare && !r.approval} onClose={close} />}
           {open?.modal === 'entries' && <Entries onAdd={canPrepare && !r.approval ? () => setOpen({ modal: 'add', draft: { as_of: r.end } }) : undefined} onClose={close} />}
           {open?.modal === 'answers' && <Answers questions={r.questions} canEdit={canPrepare && !r.approval} onClose={close} />}
+          {open?.modal === 'gross' && <ShowGross issue={open.issue} onClose={close} />}
+          {open?.modal === 'animals' && <MoveAnimals issue={open.issue} accounts={r.accounts} onClose={close} />}
           {open?.modal === 'add' && <AddEntry draft={open.draft} onClose={close} />}
         </>
       )}
@@ -180,6 +192,9 @@ function Points({ report, canEdit, open }: { report: Ready; canEdit: boolean; op
       return <Button look="quiet" onClick={() => open({ modal: 'add', draft: { kind: 'dividends', as_of: String(i.params.day), amount: /[1-9]/.test(credit) ? credit : '' } })}>{t('explain')}</Button>
     }
     if (i.code === 'st_tax_partner') return <Button look="quiet" onClick={() => open({ modal: 'partners', kind: 'supplier_balances' })}>{t('confirm_line')}</Button>
+    if (i.code === 'st_opposite') return i.params.to_line ? <Button look="quiet" onClick={() => open({ modal: 'gross', issue: i })}>{t('show_gross')}</Button> : null
+    if (i.code === 'st_animals') return <Button look="quiet" onClick={() => open({ modal: 'animals', issue: i })}>{t('move_animals')}</Button>
+    if (i.code === 'st_ask_non_cash') return <Button look="quiet" onClick={() => open({ modal: 'add', draft: { kind: 'non_cash', as_of: String(i.params.day), from_line: 'investments' } })}>{t('record_it')}</Button>
     if (/^st_(ask|over|loans)_/.test(i.code)) return <Button look="quiet" onClick={() => open({ modal: 'answers' })}>{t('answer')}</Button>
     if (/^st_(no|gap)_(customer|supplier)_balances$/.test(i.code)) return <Link className="text-palm underline" to="/imports">{t('nav_imports')}</Link>
     return null
@@ -276,6 +291,7 @@ export function sum(values: (string | null)[]): string | null {
 /** The accounts and decisions a figure is made of, down to the cell each came from. */
 export function Behind({ report, row, tab, onClose }: { report: Ready; row: Pick<StatementRow, 'ar' | 'en' | 'lines' | 'entries'>; tab: Tab; onClose: () => void }) {
   const { t, money, name, lang, date } = useI18n()
+  const entryText = useEntryText()
   const [trace, setTrace] = useState<DetailAccount | null>(null)
   const accounts = report.accounts.filter((a) => row.lines.includes(a.line))
   const entries = report.entries.filter((e) => row.entries.includes(e.id))
@@ -310,7 +326,7 @@ export function Behind({ report, row, tab, onClose }: { report: Ready; row: Pick
       {tab === 'position' && splits.map((s) => (
         <p key={s.kind} className="mt-3 text-sm">{t(`split_${s.kind}`, { amount: s.moved.map((m) => money(m.amount)).join(' + ') })}</p>
       ))}
-      {entries.map((e) => <p key={e.id} className="mt-3 text-sm">{t(`entry_${e.kind}` as Key)}: {money(e.amount)}، {date(e.as_of)}. {e.reason}</p>)}
+      {entries.map((e) => <p key={e.id} className="mt-3 text-sm">{entryText(e)}، {date(e.as_of)}. {e.reason}</p>)}
     </Modal>
   )
 }

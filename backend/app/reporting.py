@@ -12,7 +12,7 @@ from .engine import partners
 from .engine import statements as st
 from .engine.analysis import row_change
 from .engine.chart import STORED, Chart
-from .engine.lines import LINES, differs
+from .engine.lines import LINES, differs, face_title, is_animal
 from .engine.numbers import fold, money
 from .engine.trial_balance import SourceRow
 from .models import (
@@ -72,6 +72,16 @@ def _year_back(d: date) -> date:
 
 _ASSETS = ("non_current_assets", "current_assets")
 _LIABILITIES = ("non_current_liabilities", "current_liabilities")
+
+
+# Where balances on the wrong side of a line belong: IAS 1 does not let assets and liabilities be offset
+OTHER_SIDE = {
+    "receivables_gross": "customer_advances", "due_from_related": "due_to_related", "prepayments": "accruals", "supplier_advances_gross": "trade_payables",
+    "tax_receivable": "vat_payable", "other_current_assets": "other_current_liabilities", "trade_payables": "supplier_advances_gross", "accruals": "prepayments",
+    "customer_advances": "receivables_gross", "due_to_related": "due_from_related", "vat_payable": "tax_receivable", "zakat_payable": "tax_receivable",
+    "other_current_liabilities": "other_current_assets", "other_non_current_assets": "other_non_current_liabilities", "other_non_current_liabilities": "other_non_current_assets",
+}  # fmt: skip
+NOT_CASH = ("cash", "retained_earnings", "statutory_reserve", "other_reserves", "other_comprehensive_reserve")  # cash itself, and what has its own explanations
 
 
 def _issue(code: str, severity: str = "warning", **params) -> dict:
@@ -277,6 +287,9 @@ class Books:
         entries = [
             st.Entry(str(e.id), e.kind, e.amount) for e in self.entries if e.kind in st.EQUITY_KINDS and start <= e.as_of <= end
         ]
+        for e in self.entries:
+            if e.kind == st.NON_CASH and start <= e.as_of <= end:
+                entries += st.between(str(e.id), e.from_line, e.to_line, e.amount)
         return st.Period(
             end=self.snapshot(end),
             start=self.snapshot(start - DAY, year_end=at_year_start, prefer=self.tbs[end] if at_year_start else None),
@@ -493,6 +506,10 @@ def _check(books: Books, p: st.Period, before: st.Period | None, other: st.Snaps
             issues.append(
                 _issue("st_reversed", name_ar=line.ar, name_en=line.en, balance=money(amounts[code]), day=str(day))
             )
+        issues += _opposites(books, x, day, amounts) if x else []
+    animals = {a: v for a, v in p.end.accounts.items() if v and m.get(a) == "inventory_cost" and _animal(books.accounts[a])}
+    if animals:
+        issues.append(_issue("st_animals", "info", count=len(animals), amount=money(sum(animals.values(), ZERO)), ids=list(animals)))
     if before is None:
         issues.append(_issue("st_no_comparative", "info"))
     if other is None:
@@ -515,9 +532,42 @@ def _check(books: Books, p: st.Period, before: st.Period | None, other: st.Snaps
     return issues
 
 
+def _animal(a: Account) -> bool:
+    return is_animal(a.name_ar, a.group_name) or is_animal(a.name_en)
+
+
+def _opposites(books: Books, s: st.Snapshot, day: date, amounts: dict[str, Decimal]) -> list[dict]:
+    """Accounts whose balance is on the other side of the line they are in, and so reduces it without being seen."""
+    limit, found, issues = books.company.balance_tolerance, {}, []
+    reversed_ = _reversed_lines(amounts, limit)
+    listed = {partners.CONTROL_LINE[k] for k, d in books.partners if d == day}  # shown by name instead
+    for a, v in s.accounts.items():
+        line, x = LINES[books.mapping[a]] if v else None, books.accounts[a]
+        if line is None or line.block not in (*_ASSETS, *_LIABILITIES) or line.code in listed or line.code in reversed_ or is_suspense(x) or (x.is_contra and not line.contra):
+            continue
+        if (v < 0) == (line.block in _ASSETS and not line.contra):
+            found.setdefault(line.code, []).append(abs(v))
+    for code, values in found.items():
+        shown = sum((-e.amount for e in books.entries if e.kind == "reclass" and e.amount < 0 and (e.from_line, e.as_of) == (code, day)), ZERO)
+        left = sum(values, ZERO) - shown
+        if left > limit:
+            line = LINES[code]
+            issues.append(_issue(
+                "st_opposite", name_ar=line.ar, name_en=line.en, amount=money(left), count=len(values), day=str(day), from_line=code, to_line=OTHER_SIDE.get(code),
+            ))  # fmt: skip
+    for face in dict.fromkeys(LINES[c].face for c in amounts if LINES[c].block in _ASSETS):
+        members = [c for c, x in LINES.items() if x.face == face]
+        net = sum((amounts.get(c, ZERO) for c in members), ZERO)
+        if len(members) > 1 and net < -limit and not {*members} & {*reversed_}:  # an allowance above what it is held against
+            title = face_title(face)
+            issues.append(_issue("st_reversed", name_ar=title[0], name_en=title[1], balance=money(net), day=str(day)))
+    return issues
+
+
 OWED_LINES = {
     "asset_payables": ("trade_payables", "accruals", "due_to_related", "other_current_liabilities", "other_non_current_liabilities"),
     "asset_receivables": ("receivables_gross", "prepayments", "due_from_related", "other_current_assets", "other_non_current_assets"),
+    "interest_payables": ("accruals", "due_to_related", "other_current_liabilities", "other_non_current_liabilities"),
 }  # fmt: skip
 
 
@@ -553,6 +603,8 @@ def _questions(books: Books, c: Columns, start: date, end: date) -> list[dict]:
             ask("asset_payables", n, both, bool(bought), bought and abs(bought))
             if sold := cash.get("cf_proceeds"):
                 ask("asset_receivables", n, both, True, sold)
+        if cost := (st.results(x, m) or {}).get("finance_cost_paid"):
+            ask("interest_payables", n, both, False, abs(cost))
         if any_on(x, *st.DUE_KINDS["loans_due"]):
             credits = sum((k for a, (_, k) in (x.movements or {}).items() if m.get(a) in st.DUE_KINDS["loans_due"]), ZERO)
             ask("loans_received", n, [(first, last)], True, credits if x.movements else None)
@@ -582,7 +634,11 @@ def _unanswered(books: Books, c: Columns, questions: list[dict], end: date) -> l
             if Decimal(f["amount"]) > held + limit:
                 issues.append(_issue("st_over_due" if due else "st_over_line", amount=f["amount"], held=money(held), day=str(day)))
     for x, day in ((c.now, end), (c.before, _year_back(end))):
-        repaid = next((r["value"] for r in (x and st.cash_flows(x, m)) or [] if r["key"] == "cf_loans_repaid"), ZERO)
+        cash = {r["key"]: r["value"] for r in (x and st.cash_flows(x, m)) or []}
+        moved = cash.get("cf_investments", ZERO)
+        if abs(moved) > limit and not any(e.kind == st.NON_CASH and "investments" == e.from_line for e in x.entries):
+            issues.append(_issue("st_ask_non_cash", "info", amount=money(moved), day=str(day)))
+        repaid = cash.get("cf_loans_repaid", ZERO)
         if repaid > limit:
             issues.append(_issue("st_loans_exceed", amount=money(repaid), day=str(day)))
     return issues

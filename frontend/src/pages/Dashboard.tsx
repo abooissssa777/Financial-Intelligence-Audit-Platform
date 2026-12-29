@@ -250,7 +250,7 @@ function Cards({ cards, grid }: { cards: DashCard[]; grid: string }) {
             onDragOver={(e) => { if (drag) e.preventDefault() }}
             onDrop={(e) => { e.preventDefault(); if (drag && drag !== c.key) place(drag, i); setDrag(null) }}
             onDragEnd={() => setDrag(null)}
-            className={`whole relative grid min-w-0 ${SPAN[c.size][inFile === 'pdf' ? 0 : 1]} ${draft ? 'cursor-grab' : ''} ${drag === c.key ? 'opacity-40' : ''}`}
+            className={`whole relative grid min-w-0 grid-cols-[minmax(0,1fr)] ${SPAN[c.size][inFile === 'pdf' ? 0 : 1]} ${draft ? 'cursor-grab' : ''} ${drag === c.key ? 'opacity-40' : ''}`}
           >
             {c.body}
             {draft && (

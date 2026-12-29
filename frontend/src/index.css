@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 
+/* Laptop screens, where the menu has to be closer together */
+@custom-variant short (@media (height < 60rem));
+
 @theme static {
   --font-sans: 'IBM Plex Sans Arabic', system-ui, sans-serif;
   --color-paper: #f3f6f4;

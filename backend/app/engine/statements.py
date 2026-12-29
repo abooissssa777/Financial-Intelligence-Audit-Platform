@@ -31,8 +31,10 @@ TOTALS = {
 # What a person can say about a movement recorded directly in retained earnings, with its effect on them
 EQUITY_KINDS = ("dividends", "prior_year", "capitalised")
 # What a trial balance cannot say about cash, and a person has to: balances at a date, and amounts of a period
-OWED_KINDS = ("asset_payables", "asset_receivables")
+OWED_KINDS = ("asset_payables", "asset_receivables", "interest_payables")
 FLOW_KINDS = ("asset_financed", "loans_received")
+# A transaction between two lines that no cash passed through, such as a company merged against its investment
+NON_CASH = "non_cash"
 # The part of a liability due within a year of a date: kind -> (non-current line, current line)
 DUE_KINDS = {"lease_due": ("lease_non_current", "lease_current"), "loans_due": ("loans_non_current", "loans_current")}
 
@@ -45,6 +47,7 @@ class Entry:
     kind: str  # "reclass", "customers", "suppliers" (from the partner balances) or one of the kinds above
     # reclass: moved from one line to another. Equity kinds: positive reduces retained earnings.
     # OWED_KINDS: the change over the period, as one entry for its end and a negative one for its start
+    # NON_CASH: one entry for each of the two lines, debit-positive
     amount: Decimal
     from_line: str | None = None  # OWED_KINDS: the line whose balance includes the amount
     to_line: str | None = None
@@ -198,8 +201,8 @@ def _sum(values: dict[str, Decimal], *faces: str) -> Decimal:
     return sum((v for k, v in values.items() if LINES[k].face in faces), ZERO)
 
 
-OPERATING = ("revenue", "cost_of_sales", "selling", "admin", "credit_losses", "other_income", "other_expenses")
-BEFORE_ZAKAT = (*OPERATING, "finance_income", "finance_cost")
+OPERATING = ("revenue", "cost_of_sales", "biological_gain", "selling", "admin", "credit_losses", "other_income", "other_expenses")
+BEFORE_ZAKAT = (*OPERATING, "finance_income", "finance_cost", "associates_share")
 
 
 def profit_or_loss(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> list[dict] | None:
@@ -216,9 +219,9 @@ def profit_or_loss(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> lis
 
     add("revenue", "cost_of_sales")
     rows.append(row("gross_profit", ("إجمالي الربح", "Gross profit"), _sum(r, "revenue", "cost_of_sales"), "subtotal"))
-    add("selling", "admin", "credit_losses", "other_income", "other_expenses")
+    add("biological_gain", "selling", "admin", "credit_losses", "other_income", "other_expenses")
     rows.append(row("operating_profit", ("الربح من العمليات", "Operating profit"), _sum(r, *OPERATING), "subtotal"))
-    add("finance_income", "finance_cost")
+    add("finance_income", "finance_cost", "associates_share")
     rows.append(row("profit_before_zakat", ("الربح قبل الزكاة", "Profit before zakat"), _sum(r, *BEFORE_ZAKAT), "subtotal"))
     add("zakat")
     rows.append(row("net_profit", ("صافي ربح (خسارة) الفترة", "Net profit (loss) for the period"), sum(r.values(), ZERO), "total"))
@@ -328,6 +331,16 @@ WORKING_CAPITAL = (
 )  # fmt: skip
 
 
+def between(e_id: str, from_line: str, to_line: str, amount: Decimal) -> list[Entry]:
+    """A transaction without cash: `to_line` was debited and `from_line` credited."""
+    return [Entry(e_id, NON_CASH, amount, to_line), Entry(e_id, NON_CASH, -amount, from_line)]
+
+
+def non_cash(parts: list[Part]) -> list[Part]:
+    """What moved these balances without cash, taken back out of their change."""
+    return [Part("entry", NON_CASH, 1, x.key) for x in parts if x.source == "end" and x.sign < 0]
+
+
 def owed_row(line: str) -> str | None:
     """The operating row an amount owed for assets, or by their buyers, would otherwise distort."""
     return next((key for key, _, lines in WORKING_CAPITAL if line in lines and line in LINES), None)
@@ -370,7 +383,7 @@ def cash_flows(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> list[di
 
     def section(name: str, heading: tuple[str, str], total: tuple[str, str], items: list[tuple]) -> None:
         rows.append(row(name, heading, None, "heading"))
-        totals[name] = sum((add(f"cf_{key}", title, parts, always=key == "profit_before_zakat") for key, title, parts in items), ZERO)
+        totals[name] = sum((add(f"cf_{key}", title, [*parts, *non_cash(parts)], always=key == "profit_before_zakat") for key, title, parts in items), ZERO)
         rows.append(row(f"net_{name}", total, totals[name], "subtotal"))
 
     owned_lines = ("cost_of_sales_depreciation", "selling_depreciation", "admin_depreciation")
@@ -388,7 +401,7 @@ def cash_flows(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> list[di
             ("proceeds", ("متحصلات من بيع ممتلكات وآلات ومعدات", "Proceeds from sale of property, plant and equipment"), [*gone(1), *sold]),
         ]
     investing += [
-        ("investments", ("استثمارات", "Investments"), change("investments")),
+        ("investments", ("استثمارات", "Investments"), [*change("investments"), *result("associates_share")]),
         ("finance_income", ("إيرادات تمويل محصلة", "Finance income received"), result("finance_income")),
     ]
     working = []
@@ -396,6 +409,9 @@ def cash_flows(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> list[di
         parts = change(*lines)
         if key == "receivables":
             parts += result("credit_losses")
+        if key == "biological":  # what is left is what was bought, reared, sold and lost
+            parts += result("biological_gain")
+        parts += [Part("entry", "interest_payables", -1, x) for x in lines]
         parts += [Part("entry", "asset_payables", -1, x) for x in lines] + [Part("entry", "asset_receivables", 1, x) for x in lines]
         working.append((f"wc_{key}", title, parts))
     section(
@@ -407,11 +423,15 @@ def cash_flows(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> list[di
             ("depreciation", ("استهلاك وإطفاء", "Depreciation and amortisation"), result(*owned_lines, *rou_lines, sign=-1)),
             ("credit_losses", ("خسائر (عكس خسائر) ائتمانية متوقعة", "Expected credit losses (reversal)"), result("credit_losses", sign=-1)),
             ("disposal_gain", ("(أرباح) خسائر بيع ممتلكات وآلات ومعدات", "(Gain) loss on disposal of property, plant and equipment"), result("disposal_gain", sign=-1)),
+            ("biological_gain", ("(أرباح) خسائر التغير في القيمة العادلة للأصول الحيوية", "(Gain) loss from changes in fair value of biological assets"), result("biological_gain", sign=-1)),
+            ("associates_share", ("الحصة في نتائج شركات زميلة ومشاريع مشتركة", "Share of results of associates and joint ventures"), result("associates_share", sign=-1)),
+            ("finance_cost", ("تكاليف تمويل", "Finance costs"), result("finance_cost_paid", sign=-1)),
             ("lease_interest", ("فائدة التزامات عقود الإيجار", "Interest on lease liabilities"), result("finance_cost_lease", sign=-1)),
             ("finance_income_out", ("إيرادات تمويل", "Finance income"), result("finance_income", sign=-1)),
             *working,
             ("prior_year", ("تسويات سنوات سابقة", "Prior-year adjustments"), [Part("entry", "prior_year", -1)]),
             ("unexplained", ("حركة على الأرباح المبقاة تحتاج توضيحًا", "Movement in retained earnings that needs explaining"), _UNEXPLAINED),
+            ("interest_paid", ("تكاليف تمويل مدفوعة", "Finance costs paid"), [*result("finance_cost_paid"), Part("entry", "interest_payables")]),
             ("zakat_paid", ("زكاة مدفوعة", "Zakat paid"), [*result("zakat"), *change("zakat_payable")]),
         ],
     )  # fmt: skip
@@ -449,10 +469,15 @@ def cash_flows(p: Period, mapping: dict[str, str], keep: Keep = NONE) -> list[di
     rows.append(row("cash_end", ("النقد في نهاية الفترة", "Cash at the end of the period"), opening + moved, "total", lines=["cash"], parts=[Part("end", "cash")]))
     # IAS 7.43: what was bought or financed without cash is disclosed outside the statement
     apart = [
-        ("nc_leases", ("إضافات أصول حق الاستخدام، بعد خصم العقود المنتهية", "Additions to right-of-use assets, less contracts ended"), [replace(x, sign=-x.sign) for x in contracts]),
+        ("nc_leases", ("إضافات أصول حق الاستخدام، بعد خصم العقود المنتهية", "Additions to right-of-use assets, less contracts ended"), [replace(x, sign=-x.sign) for x in [*contracts, *non_cash(contracts)]]),
         ("nc_asset_payables", ("زيادة (نقص) المستحق لموردي الأصول", "Increase (decrease) in amounts owed for assets"), [Part("entry", "asset_payables")]),
         ("nc_asset_receivables", ("زيادة (نقص) المتبقي على مشتري الأصول", "Increase (decrease) in amounts owed by buyers of assets"), [Part("entry", "asset_receivables")]),
         ("nc_asset_financed", ("أصول موّلها قرض مباشرة", "Assets financed directly by a loan"), [Part("entry", "asset_financed")]),
+    ]  # fmt: skip
+    # Both sides of the rest, each as its own statement shows it: an asset or a liability that grew is positive
+    apart += [
+        (f"nc_move_{x}", (LINES[x].ar, LINES[x].en), [Part("entry", NON_CASH, 1 if LINES[x].block.endswith("assets") else -1, x)])
+        for x in LINES if any(e.kind == NON_CASH and e.from_line == x for e in p.entries)
     ]  # fmt: skip
     if any(total_of(parts) or any(x.key in keep for x in parts) for _, _, parts in apart):
         rows.append(row("non_cash", ("معاملات غير نقدية، ليست ضمن المبالغ أعلاه", "Non-cash transactions, not included above"), None, "heading"))

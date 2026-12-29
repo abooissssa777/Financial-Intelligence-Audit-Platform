@@ -124,7 +124,16 @@ the same period last year. Every figure opens to its accounts and the source row
 method and must end at the cash balance. The rules are in `backend/app/engine/statements.py`, the lines in `lines.py`,
 the results in [docs/statements-test-report.md](docs/statements-test-report.md).
 
+### Balances and transactions that need a word
+
+- An account whose balance is on the other side of its line is not offset in silence (IAS 1): the statements name the line, the amount and the date, and one step shows it on the side it belongs to. Suppliers and customers with an imported list are split by name instead.
+- Living animals are biological assets (IAS 41), with a row in profit or loss for changes in their fair value, which is not a cash flow. Feed, meat and buildings are not. Livestock already confirmed as inventory is pointed out and can be moved in one step.
+- Finance costs paid and the share of results of associates have their own rows. Interest recorded and not paid yet is a question under "Assets, loans and leases"; left empty, all of it is shown as paid.
+- A transaction without cash, such as a merger against an investment, is recorded as an explanation between two lines. It leaves the cash flows and is disclosed below them (IAS 7.43).
+
 ### Approval
+
+Where a company requires a separate approver, that holds for the statements too: whoever prepared an import, an explanation or an answer behind them cannot approve them.
 
 A financial manager approves the statements of a period. The figures and both Excel files are then kept as they stand,
 with the approver's name and the date (`backend/app/approvals.py`). Errors stop it; other open points have to be accepted
